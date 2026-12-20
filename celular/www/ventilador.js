@@ -231,9 +231,10 @@ const V = (() => {
     return tocar(nome);
   }
 
+  // Com nome comprido o ventilador aceita o pedido, não confirma nenhum bloco e trava até ser desligado.
   function nomeSeguro(t) {
     t = t.replace(/^.*[\\/]/, '').replace(/\.[^.]*$/, '').normalize('NFKD').replace(/[^\x00-\x7f]/g, '');
-    return (t.replace(/[^A-Za-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 16) || 'ARQUIVO') + '.bin';
+    return (t.replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+/, '').slice(0, 8).replace(/_+$/, '') || 'ARQUIVO') + '.bin';
   }
   return {
     Erro, cod, tempo, interpretar, achar, nomeSeguro, pendente, anotar, dormir, ocupado: () => ocupadas > 0,

@@ -41,7 +41,7 @@ def envio(s):
         while True:
             if buf.startswith(b"d31d66DF") and (f := buf.find(FIM, 13)) >= 0:
                 nome, total = buf[13:f].decode(), int.from_bytes(buf[9:13], "big")
-                assert buf[8] == len(nome) + 0x3D and total % 1440 == 0 and re.fullmatch(r"[\w-]{1,16}\.bin", nome, re.A)
+                assert buf[8] == len(nome) + 0x3D and total % 1440 == 0 and re.fullmatch(r"\w{1,8}\.bin", nome, re.A)
                 buf = buf[f + 8:]
                 print("pedido", nome, total, flush=True)
                 s.sendall(b"d30d66abc" + FIM)

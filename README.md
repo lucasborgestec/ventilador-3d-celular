@@ -32,6 +32,7 @@ Aceita imagens, GIF, vídeo (até 30 segundos) e modelos 3D (STL, 3MF, OBJ e GLB
 - Modelo 3D deitado: troque **Lado de cima**.
 - Tudo aparece torto: use **Correção do ventilador...** e envie de novo.
 - Cada 5 segundos de animação ocupam 11,6 MB e levam uns 20 segundos para enviar.
+- O nome do arquivo no ventilador tem no máximo 8 letras: com nome comprido ele trava. O programa já corta sozinho.
 - Enviar pelo programa não apaga os outros arquivos do cartão.
 - Cancelar demora um pouco: o programa precisa completar o arquivo, senão o ventilador trava e recusa envios.
 - Se o WiFi cair ou o programa fechar no meio de um envio, o próximo envio destrava o ventilador sozinho (leva uns 20 segundos a mais, ou perto de 1 minuto se faltava um vídeo grande).

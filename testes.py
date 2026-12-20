@@ -9,7 +9,8 @@ assert e == {"arquivos": [], "atual": 1, "tocando": True, "modelo": "HM1"}, e
 e = v.interpretar_estado(b"c30c38acd1101TESTE.bin0902ab.bin02HM10a4a8c2e3".replace(b"1101", b"1101").replace(b"0902", b"0802"))
 assert e["arquivos"] == [(1, "TESTE.bin"), (2, "ab.bin")] and e["atual"] == 2 and not e["tocando"], e
 assert v.interpretar_estado(b"c30c38acd11") is None
-assert v.nome_seguro("C:/x/Ação de Natal!.mp4") == "Acao_de_Natal.bin"
+assert v.nome_seguro("C:/x/Ação de Natal!.mp4") == "Acao_de.bin"
+assert v.nome_seguro("viv_anim0001-0024.mp4") == "viv_anim.bin" and v.nome_seguro("a-b.gif") == "a_b.bin"
 
 # --- conversor: ida e volta
 L = 448

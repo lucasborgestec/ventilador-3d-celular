@@ -298,7 +298,7 @@ class Janela(QMainWindow):
         c.addWidget(self.resumo)
         h = QHBoxLayout()
         h.addWidget(QLabel("Nome"))
-        self.e_nome = QLineEdit(maxLength=20)
+        self.e_nome = QLineEdit(maxLength=v.NOME_MAX)
         h.addWidget(self.e_nome)
         c.addLayout(h)
         self.b_enviar = QPushButton("Enviar para o ventilador", objectName="principal", clicked=self._enviar)

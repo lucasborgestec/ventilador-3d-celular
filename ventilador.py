@@ -9,6 +9,7 @@ import re
 import socket
 import sys
 import time
+import unicodedata
 
 import numpy as np
 
@@ -158,12 +159,18 @@ BLOCO = 1440
 ESPERA_PEDIDO, ESPERA_DADOS = 8, 15   # segundos
 
 
+NOME_MAX = 8
+
+
 def nome_seguro(texto):
-    """Nome curto, sem acento nem espaço, que o cartão do ventilador aceita."""
-    import unicodedata
-    base = unicodedata.normalize("NFKD", os.path.splitext(os.path.basename(texto))[0])
-    base = re.sub(r"[^A-Za-z0-9_-]+", "_", base.encode("ascii", "ignore").decode()).strip("_")
-    return (base[:16] or "ARQUIVO") + ".bin"
+    """Nome aceito pelo ventilador: até 8 letras sem acento, números e _.
+
+    Com nome comprido (16 letras) ele aceita o pedido, não confirma nenhum bloco e trava até ser desligado.
+    """
+    base = os.path.splitext(os.path.basename(texto))[0]
+    base = unicodedata.normalize("NFKD", base).encode("ascii", "ignore").decode()
+    base = re.sub(r"[^A-Za-z0-9]+", "_", base).strip("_")[:NOME_MAX].strip("_")
+    return (base or "ARQUIVO") + ".bin"
 
 
 def _confirmacao(s, prefixo, segundos, falha):
