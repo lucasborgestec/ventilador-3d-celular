@@ -30,6 +30,7 @@ class Ajustes:
     tolerancia: int = 40
     segundos: float = 5.0         # imagem parada e modelo 3D
     inicio: float = 0.0           # vídeo
+    repetir: int = 1              # vídeo, GIF e modelo 3D: quantas voltas vão gravadas no arquivo
     # modelo 3D
     inclinacao: float = 15.0
     em_pe: str = "z"              # eixo do modelo que aponta para cima
@@ -392,16 +393,22 @@ def compor(rgb, a, atras=None):
     return img
 
 
+def max_repetir(fonte, a):
+    """Quantas voltas cabem no limite de duração."""
+    return 1 if fonte.tipo == "imagem" else max(1, MAX_SEGUNDOS * FPS // fonte.total(a))
+
+
 def total(fonte, a):
     """Quadros da animação pronta. Um fundo que se mexe faz até uma imagem parada virar animação."""
-    n, parado = fonte.total(a), a.fundo is None or (a.fundo.tipo == "imagem" and not a.fundo_rpm)
+    n, vezes = fonte.total(a), max(1, min(a.repetir, max_repetir(fonte, a)))
+    parado = a.fundo is None or (a.fundo.tipo == "imagem" and not a.fundo_rpm)
     if parado:
-        return n
+        return n * vezes
     if fonte.tipo == "imagem":
         return max(1, round(a.segundos * FPS))
     if fonte.tipo == "gif":       # GIF curto se repete até dar tempo de o fundo girar
-        return n * max(1, math.ceil(5 * FPS / n))
-    return n
+        return n * max(vezes, math.ceil(5 * FPS / n))
+    return n * vezes
 
 
 def quadro(fonte, i, a):
@@ -421,12 +428,15 @@ def converter(fonte, a, conversor, progresso=None, cancelar=None):
     copia = fonte.copia_para_conversao() if hasattr(fonte, "copia_para_conversao") else None
     f = copia or fonte
     try:
-        n = total(f, a)
+        n, volta = total(f, a), f.total(a)
         partes = []
         for i in range(n):
             if cancelar and cancelar():
                 return None
-            partes.append(conversor.quadro(cv2.GaussianBlur(quadro(f, i, a), (3, 3), 0.6)))
+            if a.fundo is None and i >= volta:      # repetição igual à primeira volta
+                partes.append(partes[i - volta])
+            else:
+                partes.append(conversor.quadro(cv2.GaussianBlur(quadro(f, i, a), (3, 3), 0.6)))
             if progresso:
                 progresso(i + 1, n)
         if n == 1:  # imagem parada: repete o quadro para dar a duração pedida

@@ -19,6 +19,8 @@ Aceita imagens, GIF, vídeo (até 60 segundos) e modelos 3D (STL, 3MF, OBJ, GLB,
 
 **Fundo:** quando a imagem não cobre o círculo, escolha em **Fundo** um disco de vinil girando (galáctico ou clássico) ou uma imagem, GIF ou vídeo seu. Ele também aparece nas partes transparentes e onde **Tirar o fundo liso** apagou. O giro é acertado sozinho para a animação recomeçar sem pulo. Só no programa do computador, por enquanto.
 
+**Repetir:** o ventilador não guarda repetição por arquivo. Com **Passar todos**, cada um toca uma vez e dá lugar ao próximo. Para um vídeo curto, GIF ou modelo 3D ficar mais tempo na tela, aumente **Repetir** antes de enviar: as voltas vão gravadas no arquivo, até 60 segundos no total. Para mudar depois, envie de novo. Também só no programa do computador, por enquanto.
+
 ## No celular
 
 1. No WiFi do celular, entre na rede do ventilador. Se o celular avisar que ela não tem internet, escolha continuar conectado.

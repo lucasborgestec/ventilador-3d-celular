@@ -11,7 +11,7 @@ from PySide6.QtGui import QColor, QIcon, QImage, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
     QFileDialog, QFormLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow,
-    QMessageBox, QProgressBar, QPushButton, QSlider, QVBoxLayout, QWidget)
+    QMessageBox, QProgressBar, QPushButton, QSlider, QSpinBox, QVBoxLayout, QWidget)
 
 import cartao
 import midia
@@ -273,6 +273,8 @@ class Janela(QMainWindow):
         self.n_inicio = QDoubleSpinBox(suffix=" s", decimals=1, singleStep=0.5, maximum=midia.MAX_SEGUNDOS)
         self.n_seg = QDoubleSpinBox(suffix=" s", decimals=1, singleStep=0.5, minimum=0.5, maximum=midia.MAX_SEGUNDOS,
                                     value=5)
+        self.n_repetir = QSpinBox(suffix=" vezes", specialValueText="1 vez", minimum=1, maximum=1,
+                                  toolTip="Quantas vezes toca antes de o ventilador passar para o próximo arquivo")
         self.s_incl = _deslizante(-90, 90, 15)
         self.c_eixo = QComboBox()
         for texto, chave in (("Z (impressão 3D)", "z"), ("Y (Blender, jogos)", "y"), ("X", "x")):
@@ -288,14 +290,14 @@ class Janela(QMainWindow):
         for rotulo, w in (("Encaixe", self.c_encaixe), ("Zoom", self.s_zoom), ("Girar", self.s_girar),
                           ("Brilho", self.s_brilho), ("Cores", self.s_sat), ("", self.k_fundo),
                           ("Tolerância", self.s_tol), ("Começar em", self.n_inicio), ("Duração", self.n_seg),
-                          ("Inclinação", self.s_incl), ("Lado de cima", self.c_eixo), ("Cor do modelo", self.b_cor),
+                          ("Repetir", self.n_repetir), ("Inclinação", self.s_incl), ("Lado de cima", self.c_eixo), ("Cor do modelo", self.b_cor),
                           ("Fundo", self.c_atras), ("Giro do fundo", self.s_giro),
                           ("Brilho do fundo", self.s_brilho_atras)):
             f.addRow(rotulo, w)
         for s in (self.s_zoom, self.s_girar, self.s_brilho, self.s_sat, self.s_tol, self.s_incl, self.s_giro,
                   self.s_brilho_atras):
             s.valueChanged.connect(self._ler_ajustes)
-        for s in (self.n_inicio, self.n_seg):
+        for s in (self.n_inicio, self.n_seg, self.n_repetir):
             s.valueChanged.connect(self._ler_ajustes)
         for s in (self.c_encaixe, self.c_eixo):
             s.currentIndexChanged.connect(self._ler_ajustes)
@@ -369,7 +371,8 @@ class Janela(QMainWindow):
                   self.c_atras):
             w.setEnabled(tem)
         for w, mostrar in ((self.s_tol, self.k_fundo.isChecked()), (self.n_inicio, tipo == "video"),
-                           (self.n_seg, tipo != "gif"), (self.s_incl, tipo == "modelo"),
+                           (self.n_seg, tipo != "gif"), (self.n_repetir, tipo in ("video", "gif", "modelo")),
+                           (self.s_incl, tipo == "modelo"),
                            (self.c_eixo, tipo == "modelo"),
                            (self.b_cor, tipo == "modelo" and any(p[3] is None for p in self.fonte.partes)),
                            (self.c_encaixe, tipo != "modelo"), (self.k_fundo, tipo != "modelo"),
@@ -427,6 +430,7 @@ class Janela(QMainWindow):
         self.titulo.setText(os.path.basename(caminho))
         self.e_nome.setText(v.nome_seguro(caminho)[:-4])
         self._dizer("")
+        self.n_repetir.setValue(1)
         if dados is not None:
             quadros = v.contar_quadros(dados)
             if quadros:
@@ -452,6 +456,11 @@ class Janela(QMainWindow):
         a.brilho, a.saturacao = self.s_brilho.value() / 100, self.s_sat.value() / 100
         a.tirar_fundo, a.tolerancia = self.k_fundo.isChecked() and not self._modelo(), self.s_tol.value()
         a.inicio, a.segundos = self.n_inicio.value(), self.n_seg.value()
+        if self.fonte is not None:          # o máximo muda com a duração
+            self.n_repetir.blockSignals(True)
+            self.n_repetir.setMaximum(midia.max_repetir(self.fonte, a))
+            self.n_repetir.blockSignals(False)
+        a.repetir = self.n_repetir.value()
         a.inclinacao, a.em_pe = self.s_incl.value(), self.c_eixo.currentData()
         a.fundo_rpm, a.fundo_brilho = self.s_giro.value(), self.s_brilho_atras.value() / 100
         self._atualizar_controles()

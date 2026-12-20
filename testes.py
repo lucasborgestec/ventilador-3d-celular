@@ -189,4 +189,16 @@ assert midia.quadro(liso, 0, a)[30:60, 224].any()                               
 gif = midia.Sequencia("gif", [midia._guardar(np.full((50, 80, 3), k, np.uint8)) for k in (50, 250)])
 b = midia.Ajustes(fundo=a.fundo)
 assert midia.total(gif, b) == 100 and midia.total(gif, midia.Ajustes()) == 2
-print("ok - fundo")
+# ---- repetir: as voltas vão gravadas no arquivo
+a, b = midia.Ajustes(repetir=3), midia.Ajustes(repetir=80, fundo=a.fundo)
+um, tres = midia.converter(gif, midia.Ajustes(), v.Conversor(448)), midia.converter(gif, a, v.Conversor(448))
+assert v.contar_quadros(um) == 2 and v.contar_quadros(tres) == 6 and tres[579:-100000] == um[579:-100000] * 3
+assert midia.total(gif, b) == 160 and midia.total(gif, midia.Ajustes(repetir=9999)) == 1200 == midia.max_repetir(gif, a) * 2
+assert midia.total(larga, a) == 1 and midia.max_repetir(larga, a) == 1                        # imagem parada usa a duração
+video = midia.Sequencia("video", gif.quadros * 15)                                            # 30 quadros, com vinil girando
+b = midia.Ajustes(repetir=4, segundos=1.5, fundo=midia.abrir_vinil("galactico")); n = midia.total(video, b)
+q = [midia.quadro(video, i, b) for i in (0, 30, n)]
+assert n == 120 and (q[0][200:250, 150:300] == q[1][200:250, 150:300]).all()                  # o vídeo recomeça a cada volta...
+assert (q[0] != q[1]).any() and (q[0] == q[2]).all()                                          # ...o vinil segue girando e fecha no fim
+assert v.contar_quadros(midia.converter(video, b, v.Conversor(448))) == 120
+print("ok - fundo e repetir")
