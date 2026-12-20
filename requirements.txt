@@ -1,0 +1,9 @@
+numpy
+pillow
+opencv-python-headless
+moderngl
+trimesh
+networkx
+lxml
+scipy
+PySide6

@@ -1,0 +1,129 @@
+"""Testes sem o ventilador: python testes.py"""
+import os, socket, tempfile, threading, time
+import numpy as np
+import ventilador as v
+
+# --- estado (a primeira resposta é a real do T40; a segunda é do mesmo formato com arquivos)
+e = v.interpretar_estado(b"c30c38acd1001no file!01HM11a4a8c2e3")
+assert e == {"arquivos": [], "atual": 1, "tocando": True, "modelo": "HM1"}, e
+e = v.interpretar_estado(b"c30c38acd1101TESTE.bin0902ab.bin02HM10a4a8c2e3".replace(b"1101", b"1101").replace(b"0902", b"0802"))
+assert e["arquivos"] == [(1, "TESTE.bin"), (2, "ab.bin")] and e["atual"] == 2 and not e["tocando"], e
+assert v.interpretar_estado(b"c30c38acd11") is None
+assert v.nome_seguro("C:/x/Ação de Natal!.mp4") == "Acao_de_Natal.bin"
+
+# --- conversor: ida e volta
+L = 448
+yy, xx = np.mgrid[0:L, 0:L]
+img = np.zeros((L, L, 3), np.uint8)
+img[(yy < L // 2) & (xx >= L // 2)] = (255, 0, 0)
+img[(yy < L // 2) & (xx < L // 2)] = (0, 255, 0)
+img[(yy >= L // 2) & (xx < L // 2)] = (0, 0, 255)
+c = v.Conversor(L)
+t = time.perf_counter(); q = c.quadro(img); dt = time.perf_counter() - t
+assert len(q) == v.BYTES_QUADRO == 115000
+volta = v.decodificar(c.arquivo([q]))
+assert tuple(volta[100, 350] > 200) == (True, False, False), volta[100, 350]
+assert tuple(volta[100, 100] > 200) == (False, True, False), volta[100, 100]
+assert tuple(volta[350, 100] > 200) == (False, False, True), volta[350, 100]
+assert volta[350, 350].max() == 0
+tons = [v.decodificar(c.arquivo([c.quadro(np.full((L, L, 3), k, np.uint8))]))[200, 300, 0] for k in range(0, 256, 15)]
+assert tons == sorted(tons) and tons[0] == 0 and tons[-1] == 255, tons
+
+# --- arquivo completo: cabeçalho de 579 bytes, quadros inteiros e 100000 zeros no fim
+arq = c.arquivo([q, q, q])
+assert len(arq) == 579 + 3 * 115000 + 100000 and arq[579:579 + len(q)] == q and not any(arq[-100000:])
+assert v.contar_quadros(arq) == 3 and v.contar_quadros(arq[:-1]) == 0 and v.contar_quadros(b"x" + arq[1:]) == 0
+
+# --- emenda: o bloco de áudio repete o primeiro e o último raio (senão aparece um risco escuro à direita)
+cheio = c.quadro(np.random.default_rng(0).integers(0, 256, (L, L, 3), np.uint8))
+audio, primeiro, ultimo = cheio[v.IMAGEM:], cheio[:252], cheio[v.IMAGEM - 252:v.IMAGEM]
+assert len(audio) == 1600 and audio[:756] == primeiro * 3 and audio[-756:] == ultimo * 3
+assert any(primeiro) and any(ultimo) and primeiro != ultimo and not any(audio[756:-756])
+
+# --- o mesmo no fim do cabeçalho, que aparece quando o arquivo recomeça; o começo dele não pode mudar
+arq = c.arquivo([cheio, q])
+assert arq[:75] == v.CABECALHO[:75] and arq[75:579] == ultimo * 2 and arq[579:579 + 115000] == cheio
+assert v.contar_quadros(arq) == 2 and v.contar_quadros(v.CABECALHO + q + bytes(100000)) == 1   # e os .bin antigos
+
+# --- envio contra um ventilador de mentira
+v.PENDENTE = os.path.join(tempfile.mkdtemp(), "pendente.json")
+recebido = {}
+def falso(srv):
+    s, _ = srv.accept(); f = s.makefile("rb")
+    cab = f.read(8); n = f.read(1)[0] - 0x3D; tam = int.from_bytes(f.read(4), "big"); nome = f.read(n); assert f.read(8) == v.FIM
+    assert cab == b"d31d66DF"; s.sendall(b"d30d66DEJ0000" + v.FIM)
+    d = b""
+    for k in range(tam // 1440):
+        p = f.read(1460); assert p[:9] == b"d31d88JMP" and p[-11:] == b"000" + v.FIM; d += p[9:-11]
+        if (k + 1) % 20 == 0 or (k + 1) * 1440 == tam: s.sendall(b"d30d88DEJ0000" + v.FIM)
+    assert f.read(17) == b"d31d88DEF" + v.FIM
+    recebido.update(nome=nome, dados=d)
+srv = socket.create_server(("127.0.0.1", 0)); v.PORTA_ENVIO = srv.getsockname()[1]
+th = threading.Thread(target=falso, args=(srv,)); th.start()
+dados = c.arquivo([q])
+v.enviar(dados, "TESTE.bin", host="127.0.0.1"); th.join(5)
+assert recebido["nome"] == b"TESTE.bin" and recebido["dados"][:len(dados)] == dados and len(recebido["dados"]) % 1440 == 0
+# --- envio interrompido: como no T40, o ventilador ignora pedidos até receber todos os blocos prometidos
+class Falso:
+    """Guarda quantos blocos faltam entre uma conexão e outra. cair_em: fecha a conexão nesse bloco."""
+    def __init__(self):
+        self.falta, self.feitos, self.cair_em, self.nomes, self.surdo = 0, 0, None, [], False
+        self.srv = socket.create_server(("127.0.0.1", 0)); v.PORTA_ENVIO = self.srv.getsockname()[1]
+        threading.Thread(target=self.rodar, daemon=True).start()
+    def rodar(self):
+        while True:
+            s, _ = self.srv.accept()
+            try:
+                self.atender(s, s.makefile("rb"))
+            except OSError:
+                pass
+            s.close()
+    def atender(self, s, f):
+        while (cab := f.read(8)):
+            if cab == b"d31d66DF":
+                n = f.read(1)[0] - 0x3D; tam = int.from_bytes(f.read(4), "big"); nome = f.read(n); f.read(8)
+                if not self.falta and not self.surdo:
+                    self.falta, self.feitos = tam // 1440, 0; self.nomes.append(nome); s.sendall(b"d30d66DEJ0000" + v.FIM)
+            elif f.read(1) == b"P":
+                if len(f.read(1451)) < 1451: return
+                self.falta -= 1; self.feitos += 1
+                if self.feitos % 20 == 0 or self.falta <= 0: s.sendall(b"d30d88DEJ0000" + v.FIM)
+                if self.feitos == self.cair_em: self.cair_em = None; return
+            else:
+                f.read(8)
+
+def falha(**k):
+    try:
+        v.enviar(dados, "A.bin", host="127.0.0.1", **k)
+    except v.ErroVentilador as erro:
+        return str(erro)
+    raise SystemExit("devia ter falhado")
+
+v.ESPERA_PEDIDO = v.ESPERA_DADOS = 0.4; v.PAUSA = 0.05; v.apagar = lambda nome, host: apagados.append(nome)
+apagados, blocos = [], -(-len(dados) // 1440)
+f = Falso(); passos = iter(range(10**6))
+assert "cancelado" in falha(cancelar=lambda: next(passos) >= 2) and f.falta == 0       # cancelar completa na hora
+v.enviar(dados, "B.bin", host="127.0.0.1"); assert f.nomes == [b"A.bin", b"B.bin"] and f.falta == 0
+for queda in (60, 67, 79, blocos - 1):                                                 # WiFi cai no meio
+    f.cair_em = queda; falha(); assert f.falta > 0 and os.path.exists(v.PENDENTE), queda
+    v.enviar(dados, "C.bin", host="127.0.0.1")
+    assert f.nomes[-1] == b"C.bin" and f.falta == 0 and apagados.pop() == "A.bin" and not os.path.exists(v.PENDENTE), queda
+for chegou in (40, 41, 59, 60):                                                        # programa fechado à força
+    f.falta, f.feitos = blocos - chegou, chegou; v._anotar_pendente({"nome": "A.bin", "blocos": blocos, "mandados": 60})
+    v.enviar(dados, "D.bin", host="127.0.0.1"); assert f.nomes[-1] == b"D.bin" and f.falta == 0, chegou
+
+# --- cartão SD (numa pasta no lugar do cartão)
+import cartao
+assert isinstance(cartao.cartoes(), list)
+sd = tempfile.mkdtemp(); grande = bytes(range(256)) * 9000
+assert cartao.gravar(grande, sd, "A.bin") and open(os.path.join(sd, "A.bin"), "rb").read() == grande
+passos = iter(range(99)); assert not cartao.gravar(b"x" * 5000000, sd, "A.bin", cancelar=lambda: next(passos) >= 2)
+assert open(os.path.join(sd, "A.bin"), "rb").read() == grande and os.listdir(sd) == ["A.bin"]      # o antigo fica
+assert cartao.existente(sd, "a.BIN") == "A.bin" and cartao.existente(sd, "b.bin") is None
+assert cartao.pasta(sd) == sd; os.mkdir(os.path.join(sd, "video"))
+for n in "12": open(os.path.join(sd, "video", n + ".bin"), "w").close()
+assert cartao.pasta(sd) == os.path.join(sd, "video")
+
+f.surdo = True; assert "Desligue da tomada" in falha()                                 # travado sem anotação
+
+print(f"ok - quadro em {dt*1000:.0f} ms")

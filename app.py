@@ -1,0 +1,697 @@
+"""Ventilador 3D: arraste imagem, GIF, vídeo ou modelo 3D, ajuste e envie pelo WiFi."""
+import json
+import os
+import sys
+import threading
+import time
+import traceback
+
+from PySide6.QtCore import QObject, QPointF, QRunnable, Qt, QThreadPool, QTimer, Signal
+from PySide6.QtGui import QColor, QIcon, QImage, QPainter, QPainterPath, QPen
+from PySide6.QtWidgets import (
+    QApplication, QButtonGroup, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
+    QFileDialog, QFormLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow,
+    QMessageBox, QProgressBar, QPushButton, QSlider, QVBoxLayout, QWidget)
+
+import cartao
+import midia
+import ventilador as v
+
+CONFIG = os.path.join(v.PASTA, "config.json")
+
+ESTILO = """
+* { font-family: 'Segoe UI'; font-size: 10pt; }
+QMainWindow, QDialog, QWidget#raiz { background: #14161b; }
+QLabel, QCheckBox { color: #d7dbe3; }
+QLabel#titulo { font-size: 12pt; font-weight: 600; color: #ffffff; }
+QLabel#fraco { color: #8b93a3; }
+QWidget#painel { background: #1c1f26; border-radius: 10px; }
+QPushButton { background: #2a2f3a; color: #e8ebf1; border: none; border-radius: 6px; padding: 7px 12px; }
+QPushButton:hover { background: #353b49; }
+QPushButton:disabled { color: #5f6675; background: #22262f; }
+QPushButton#principal { background: #1f8fff; color: white; font-weight: 600; padding: 10px; }
+QPushButton#principal:hover { background: #3a9dff; }
+QPushButton#principal:disabled { background: #23405e; color: #7f93a8; }
+QListWidget { background: #14161b; color: #e8ebf1; border: 1px solid #2a2f3a; border-radius: 6px; }
+QListWidget::item { padding: 7px; }
+QListWidget::item:selected { background: #24466b; color: white; }
+QLineEdit, QComboBox, QDoubleSpinBox { background: #14161b; color: #e8ebf1; border: 1px solid #343a47;
+    border-radius: 5px; padding: 5px; }
+QComboBox QAbstractItemView { background: #1c1f26; color: #e8ebf1; selection-background-color: #24466b; }
+QProgressBar { background: #14161b; border: none; border-radius: 5px; height: 10px; text-align: center; color: transparent; }
+QSlider::groove:horizontal { background: #343a47; height: 4px; border-radius: 2px; }
+QSlider::sub-page:horizontal { background: #1f8fff; border-radius: 2px; }
+QSlider::sub-page:horizontal:disabled { background: #343a47; }
+QSlider::handle:horizontal { background: #e8ebf1; width: 14px; height: 14px; margin: -5px 0; border-radius: 7px; }
+QSlider::handle:horizontal:disabled { background: #5f6675; }
+QCheckBox::indicator { width: 15px; height: 15px; border: 1px solid #5f6675; border-radius: 4px; background: #14161b; }
+QCheckBox::indicator:checked { background: #1f8fff; border-color: #1f8fff; }
+QProgressBar::chunk { background: #1f8fff; border-radius: 5px; }
+"""
+
+
+def _registrar():
+    with open(os.path.join(v.PASTA, "erros.log"), "a", encoding="utf-8") as f:
+        f.write(time.strftime("%Y-%m-%d %H:%M:%S\n") + traceback.format_exc() + "\n")
+
+
+class Sinais(QObject):
+    pronto = Signal(object)
+    erro = Signal(str)
+    progresso = Signal(int, int, str)
+
+
+class Tarefa(QRunnable):
+    def __init__(self, funcao):
+        super().__init__()
+        self.funcao, self.sinais = funcao, Sinais()
+        self.setAutoDelete(False)
+
+    def run(self):
+        try:
+            self.sinais.pronto.emit(self.funcao(self.sinais.progresso.emit))
+        except (v.ErroVentilador, ValueError) as e:
+            self.sinais.erro.emit(str(e))
+        except Exception as e:
+            _registrar()
+            self.sinais.erro.emit(f"Erro inesperado: {e}")
+
+
+class Previa(QWidget):
+    """Mostra o círculo do ventilador. Arrastar move a imagem, a roda do mouse dá zoom."""
+    moveu = Signal(float, float)
+    zoom = Signal(float)
+
+    def __init__(self):
+        super().__init__()
+        self.setMinimumSize(380, 380)
+        self.imagem, self._ult = None, None
+
+    def mostrar(self, rgb):
+        self.imagem = None if rgb is None else QImage(
+            rgb.tobytes(), rgb.shape[1], rgb.shape[0], rgb.shape[1] * 3, QImage.Format_RGB888).copy()
+        self.update()
+
+    def _lado(self):
+        return min(self.width(), self.height()) - 8
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        n = self._lado()
+        x, y = (self.width() - n) / 2, (self.height() - n) / 2
+        caminho = QPainterPath()
+        caminho.addEllipse(x, y, n, n)
+        p.fillPath(caminho, QColor("#000000"))
+        if self.imagem:
+            p.save()
+            p.setClipPath(caminho)
+            p.drawImage(caminho.boundingRect(), self.imagem)
+            p.restore()
+        else:
+            p.setPen(QColor("#8b93a3"))
+            p.drawText(caminho.boundingRect(), Qt.AlignCenter,
+                       "Arraste aqui uma imagem, GIF,\nvídeo ou modelo 3D\n\n(ou clique para escolher)")
+        p.setPen(QPen(QColor("#343a47"), 2))
+        p.drawEllipse(QPointF(self.width() / 2, self.height() / 2), n / 2, n / 2)
+
+    def mousePressEvent(self, e):
+        if self.imagem is None:
+            self.window().escolher()
+        else:
+            self._ult = e.position()
+
+    def mouseMoveEvent(self, e):
+        if self._ult is not None:
+            d = e.position() - self._ult
+            self._ult = e.position()
+            self.moveu.emit(d.x() / self._lado(), d.y() / self._lado())
+
+    def mouseReleaseEvent(self, _):
+        self._ult = None
+
+    def wheelEvent(self, e):
+        self.zoom.emit(1.1 if e.angleDelta().y() > 0 else 1 / 1.1)
+
+
+def _deslizante(minimo, maximo, valor):
+    s = QSlider(Qt.Horizontal)
+    s.setRange(minimo, maximo)
+    s.setValue(valor)
+    return s
+
+
+class Correcao(QDialog):
+    """Compensa como o ventilador está montado. Vale para todos os envios seguintes."""
+
+    def __init__(self, pai, cfg):
+        super().__init__(pai)
+        self.setWindowTitle("Correção do ventilador")
+        f = QFormLayout(self)
+        aviso = QLabel("Use se tudo aparece torto ou espelhado no ventilador, mesmo certo na prévia.\n"
+                       "Vale para os próximos envios; os arquivos que já estão lá não mudam.")
+        aviso.setObjectName("fraco")
+        f.addRow(aviso)
+        self.girar = QDoubleSpinBox()
+        self.girar.setRange(-180, 180)
+        self.girar.setSuffix("° no sentido horário")
+        self.girar.setValue(cfg["girar"])
+        self.espelhar = QCheckBox("Espelhar da esquerda para a direita")
+        self.espelhar.setChecked(cfg["espelhar"])
+        f.addRow("Girar tudo", self.girar)
+        f.addRow("", self.espelhar)
+        b = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        b.accepted.connect(self.accept)
+        b.rejected.connect(self.reject)
+        f.addRow(b)
+
+
+class Janela(QMainWindow):
+    def __init__(self, consultar=True):
+        super().__init__()
+        self.setWindowTitle("Ventilador 3D")
+        self.setAcceptDrops(True)
+        self.resize(1120, 720)
+        self.cfg = {"girar": 0.0, "espelhar": False}
+        try:
+            with open(CONFIG, encoding="utf-8") as f:
+                self.cfg.update(json.load(f))
+        except (OSError, ValueError):
+            pass
+        self.fonte = self.bin = None
+        self.aj = midia.Ajustes()
+        self.i = 0
+        self.est = None
+        self.tarefas = set()
+        self.rede = QThreadPool(self)
+        self.rede.setMaxThreadCount(1)      # o ventilador atende uma conversa por vez
+        self.outras = QThreadPool(self)
+        self.cancelado = threading.Event()
+        self.ocupado = False
+        self._montar()
+        self._atualizar_controles()
+        self.relogio = QTimer(self, interval=1000 // v.FPS, timeout=self._passo)
+        self.relogio.start()
+        self.vigia = QTimer(self, interval=10000, timeout=self._consultar)
+        if consultar:
+            self.vigia.start()
+            self._consultar()
+
+    # ---------------------------------------------------------------- montagem
+    def _montar(self):
+        raiz = QWidget(objectName="raiz")
+        self.setCentralWidget(raiz)
+        linha = QHBoxLayout(raiz)
+        linha.setContentsMargins(14, 14, 14, 14)
+        linha.setSpacing(14)
+
+        # esquerda: o que está no ventilador
+        esq = QWidget(objectName="painel")
+        esq.setFixedWidth(270)
+        c = QVBoxLayout(esq)
+        c.addWidget(QLabel("No ventilador", objectName="titulo"))
+        self.conexao = QLabel("Procurando o ventilador…", objectName="fraco", wordWrap=True)
+        c.addWidget(self.conexao)
+        self.lista = QListWidget()
+        self.lista.itemSelectionChanged.connect(self._atualizar_controles)
+        self.lista.itemDoubleClicked.connect(lambda _: self._tocar())
+        c.addWidget(self.lista, 1)
+        h = QHBoxLayout()
+        self.b_tocar = QPushButton("Mostrar", clicked=self._tocar)
+        self.b_apagar = QPushButton("Apagar", clicked=self._apagar)
+        h.addWidget(self.b_tocar)
+        h.addWidget(self.b_apagar)
+        c.addLayout(h)
+        h = QHBoxLayout()
+        self.b_ant = QPushButton("◀", clicked=lambda: self._mandar(v.ANTERIOR), toolTip="Anterior")
+        self.b_pausa = QPushButton("Pausar", clicked=self._pausar)
+        self.b_prox = QPushButton("▶", clicked=lambda: self._mandar(v.PROXIMO), toolTip="Próximo")
+        for b in (self.b_ant, self.b_pausa, self.b_prox):
+            h.addWidget(b)
+        c.addLayout(h)
+        h = QHBoxLayout()
+        self.b_um = QPushButton("Repetir este", clicked=lambda: self._mandar(v.REPETIR_UM))
+        self.b_todos = QPushButton("Passar todos", clicked=lambda: self._mandar(v.REPETIR_TODOS))
+        h.addWidget(self.b_um)
+        h.addWidget(self.b_todos)
+        c.addLayout(h)
+        self.b_corrigir = QPushButton("Correção do ventilador…", clicked=self._corrigir)
+        c.addWidget(self.b_corrigir)
+        linha.addWidget(esq)
+
+        # centro: prévia
+        meio = QVBoxLayout()
+        self.titulo = QLabel("Prévia", objectName="titulo")
+        meio.addWidget(self.titulo)
+        self.previa = Previa()
+        self.previa.moveu.connect(self._mover)
+        self.previa.zoom.connect(lambda f: self.s_zoom.setValue(round(self.s_zoom.value() * f + (1 if f > 1 else -1))))
+        meio.addWidget(self.previa, 1)
+        dica = QLabel("Arraste para mover, use a roda do mouse para dar zoom. Preto fica transparente no ventilador.",
+                      objectName="fraco", wordWrap=True, alignment=Qt.AlignCenter)
+        meio.addWidget(dica)
+        linha.addLayout(meio, 1)
+
+        # direita: ajustes e envio
+        dire = QWidget(objectName="painel")
+        dire.setFixedWidth(320)
+        c = QVBoxLayout(dire)
+        c.addWidget(QLabel("Ajustes", objectName="titulo"))
+        c.addWidget(QPushButton("Abrir arquivo…", clicked=self.escolher))
+        self.form = f = QFormLayout()
+        f.setVerticalSpacing(9)
+        self.c_encaixe = QComboBox()
+        for texto, chave in (("Imagem inteira", "inteira"), ("Preencher o círculo", "preencher"),
+                             ("Tudo dentro do círculo", "circulo")):
+            self.c_encaixe.addItem(texto, chave)
+        self.s_zoom = _deslizante(10, 500, 100)
+        self.s_girar = _deslizante(-180, 180, 0)
+        self.s_brilho = _deslizante(10, 200, 100)
+        self.s_sat = _deslizante(0, 250, 120)
+        self.k_fundo = QCheckBox("Tirar o fundo liso")
+        self.s_tol = _deslizante(2, 150, 40)
+        self.n_inicio = QDoubleSpinBox(suffix=" s", decimals=1, singleStep=0.5, maximum=midia.MAX_SEGUNDOS)
+        self.n_seg = QDoubleSpinBox(suffix=" s", decimals=1, singleStep=0.5, minimum=0.5, maximum=midia.MAX_SEGUNDOS,
+                                    value=5)
+        self.s_incl = _deslizante(-90, 90, 15)
+        self.c_eixo = QComboBox()
+        for texto, chave in (("Z (impressão 3D)", "z"), ("Y (Blender, jogos)", "y"), ("X", "x")):
+            self.c_eixo.addItem(texto, chave)
+        self.b_cor = QPushButton("Escolher…", clicked=self._cor)
+        for rotulo, w in (("Encaixe", self.c_encaixe), ("Zoom", self.s_zoom), ("Girar", self.s_girar),
+                          ("Brilho", self.s_brilho), ("Cores", self.s_sat), ("", self.k_fundo),
+                          ("Tolerância", self.s_tol), ("Começar em", self.n_inicio), ("Duração", self.n_seg),
+                          ("Inclinação", self.s_incl), ("Lado de cima", self.c_eixo), ("Cor do modelo", self.b_cor)):
+            f.addRow(rotulo, w)
+        for s in (self.s_zoom, self.s_girar, self.s_brilho, self.s_sat, self.s_tol, self.s_incl):
+            s.valueChanged.connect(self._ler_ajustes)
+        for s in (self.n_inicio, self.n_seg):
+            s.valueChanged.connect(self._ler_ajustes)
+        for s in (self.c_encaixe, self.c_eixo):
+            s.currentIndexChanged.connect(self._ler_ajustes)
+        self.k_fundo.toggled.connect(self._ler_ajustes)
+        c.addLayout(f)
+        self.b_zerar = QPushButton("Voltar ao padrão", clicked=self._zerar)
+        c.addWidget(self.b_zerar)
+        c.addStretch(1)
+        self.resumo = QLabel("", objectName="fraco", wordWrap=True)
+        c.addWidget(self.resumo)
+        h = QHBoxLayout()
+        h.addWidget(QLabel("Nome"))
+        self.e_nome = QLineEdit(maxLength=20)
+        h.addWidget(self.e_nome)
+        c.addLayout(h)
+        self.b_enviar = QPushButton("Enviar para o ventilador", objectName="principal", clicked=self._enviar)
+        c.addWidget(self.b_enviar)
+        self.barra = QProgressBar(visible=False)
+        c.addWidget(self.barra)
+        self.b_cancelar = QPushButton("Cancelar", clicked=self.cancelado.set, visible=False)
+        c.addWidget(self.b_cancelar)
+        self.b_cartao = QPushButton("Gravar no cartão SD…", clicked=self._cartao,
+                                    toolTip="Com o cartão do ventilador no leitor deste computador")
+        c.addWidget(self.b_cartao)
+        self.b_salvar = QPushButton("Salvar .bin no PC…", clicked=self._salvar)
+        c.addWidget(self.b_salvar)
+        self.aviso = QLabel("", wordWrap=True)
+        c.addWidget(self.aviso)
+        linha.addWidget(dire)
+
+    # ---------------------------------------------------------------- utilidades
+    def _rodar(self, funcao, pronto, piscina=None, erro=None, progresso=None):
+        t = Tarefa(funcao)
+        self.tarefas.add(t)
+
+        def fim(acao, valor):
+            self.tarefas.discard(t)
+            acao(valor)
+        t.sinais.pronto.connect(lambda r: fim(pronto, r))
+        t.sinais.erro.connect(lambda m: fim(erro or self._falhou, m))
+        if progresso:
+            t.sinais.progresso.connect(progresso)
+        (piscina or self.rede).start(t)
+
+    def _dizer(self, texto, cor="#9fd8a4"):
+        self.aviso.setStyleSheet(f"color: {cor};")
+        self.aviso.setText(texto)
+
+    def _falhou(self, msg):
+        self._ocupar(False)
+        self._dizer(msg, "#ff9a8a")
+
+    def _ocupar(self, sim):
+        self.ocupado = sim
+        self.barra.setVisible(sim)
+        self.b_cancelar.setVisible(sim)
+        if sim:
+            self.cancelado.clear()
+            self.barra.setRange(0, 0)
+        self._atualizar_controles()
+
+    def _atualizar_controles(self):
+        tem = self.fonte is not None
+        tipo = self.fonte.tipo if tem else None
+        pronto = (tem or self.bin is not None) and not self.ocupado
+        self.b_enviar.setEnabled(pronto)
+        self.b_cartao.setEnabled(pronto)
+        self.b_salvar.setEnabled(tem and not self.ocupado)
+        for w in (self.c_encaixe, self.s_zoom, self.s_girar, self.s_brilho, self.s_sat, self.k_fundo, self.b_zerar):
+            w.setEnabled(tem)
+        for w, mostrar in ((self.s_tol, self.k_fundo.isChecked()), (self.n_inicio, tipo == "video"),
+                           (self.n_seg, tipo != "gif"), (self.s_incl, tipo == "modelo"),
+                           (self.c_eixo, tipo == "modelo"),
+                           (self.b_cor, tipo == "modelo" and any(p[3] is None for p in self.fonte.partes)),
+                           (self.c_encaixe, tipo != "modelo"), (self.k_fundo, tipo != "modelo")):
+            self.form.setRowVisible(w, bool(mostrar))
+        self.n_seg.setEnabled(tem)
+        ligado, sel = self.est is not None, bool(self.lista.selectedItems())
+        livre = ligado and not self.ocupado
+        self.b_tocar.setEnabled(livre and sel)
+        self.b_apagar.setEnabled(livre and sel)
+        for b in (self.b_ant, self.b_prox, self.b_pausa, self.b_um, self.b_todos):
+            b.setEnabled(livre and bool(self.est["arquivos"]))
+        if tem:
+            seg = (self.fonte.total(self.aj) / v.FPS) if tipo != "imagem" else self.aj.segundos
+            mb = (v.CAUDA + seg * v.FPS * v.BYTES_QUADRO) / 1e6
+            self.resumo.setText(f"{seg:.1f} s de animação, {mb:.1f} MB,".replace(".", ",")
+                                + f" envio de uns {max(3, mb * 1.6):.0f} s.")
+        elif self.bin is None:
+            self.resumo.setText("")
+
+    # ---------------------------------------------------------------- abrir e ajustar
+    def dragEnterEvent(self, e):
+        if e.mimeData().hasUrls():
+            e.acceptProposedAction()
+
+    def dropEvent(self, e):
+        caminhos = [u.toLocalFile() for u in e.mimeData().urls() if u.isLocalFile()]
+        if caminhos:
+            self.abrir(caminhos[0])
+
+    def escolher(self):
+        tipos = " ".join("*" + x for x in midia.TODOS + (".bin",))
+        nome, _ = QFileDialog.getOpenFileName(self, "Abrir", "", f"Tudo que funciona ({tipos})")
+        if nome:
+            self.abrir(nome)
+
+    def abrir(self, caminho):
+        if self.ocupado:
+            return
+        self._ocupar(True)
+        self.b_cancelar.hide()
+        self._dizer("Abrindo…", "#8b93a3")
+        if caminho.lower().endswith(".bin"):
+            def ler(_):
+                with open(caminho, "rb") as f:
+                    return f.read()
+            self._rodar(ler, lambda d: self._aberto(caminho, None, d), self.outras)
+        else:
+            self._rodar(lambda _: midia.abrir(caminho), lambda f: self._aberto(caminho, f, None), self.outras)
+
+    def _aberto(self, caminho, fonte, dados):
+        self.fonte, self.bin, self.i = fonte, dados, 0
+        self.titulo.setText(os.path.basename(caminho))
+        self.e_nome.setText(v.nome_seguro(caminho)[:-4])
+        self._dizer("")
+        if dados is not None:
+            quadros = v.contar_quadros(dados)
+            if quadros:
+                self.resumo.setText(f"Arquivo do ventilador: {quadros} quadros, {len(dados) / 1e6:.0f} MB.")
+            else:
+                self.resumo.setText(f"{len(dados) / 1e6:.0f} MB.")
+                self._dizer("Este .bin não tem o tamanho de um arquivo do T40. Pode ser de outro modelo.", "#ffc46b")
+        elif fonte.tipo == "modelo":
+            self.c_eixo.setCurrentIndex(self.c_eixo.findData(fonte.em_pe))
+        elif fonte.tipo == "video":
+            self.n_inicio.setMaximum(max(0, fonte.duracao - 0.1))
+            self.n_inicio.setValue(0)
+            self.n_seg.setValue(min(fonte.duracao, 15))
+            if fonte.cortado:
+                self._dizer(f"Vídeo longo: carreguei só os primeiros {midia.MAX_SEGUNDOS} s.", "#ffc46b")
+        self._zerar()
+        self._ocupar(False)
+
+    def _ler_ajustes(self, *_):
+        a = self.aj
+        a.encaixe = self.c_encaixe.currentData() if not self._modelo() else "inteira"
+        a.zoom, a.girar = self.s_zoom.value() / 100, self.s_girar.value()
+        a.brilho, a.saturacao = self.s_brilho.value() / 100, self.s_sat.value() / 100
+        a.tirar_fundo, a.tolerancia = self.k_fundo.isChecked() and not self._modelo(), self.s_tol.value()
+        a.inicio, a.segundos = self.n_inicio.value(), self.n_seg.value()
+        a.inclinacao, a.em_pe = self.s_incl.value(), self.c_eixo.currentData()
+        self._atualizar_controles()
+
+    def _modelo(self):
+        return self.fonte is not None and self.fonte.tipo == "modelo"
+
+    def _zerar(self):
+        for s, n in ((self.s_zoom, 100), (self.s_girar, 0), (self.s_brilho, 100), (self.s_sat, 120), (self.s_incl, 15)):
+            s.setValue(n)
+        self.aj.dx = self.aj.dy = 0.0
+        self._ler_ajustes()
+
+    def _mover(self, dx, dy):
+        if self.fonte:
+            self.aj.dx = max(-1, min(1, self.aj.dx + dx))
+            self.aj.dy = max(-1, min(1, self.aj.dy + dy))
+
+    def _cor(self):
+        c = QColorDialog.getColor(QColor(*self.aj.cor), self, "Cor do modelo")
+        if c.isValid():
+            self.aj.cor = (c.red(), c.green(), c.blue())
+
+    def _passo(self):
+        try:
+            if self.fonte:
+                self.i = (self.i + 1) % self.fonte.total(self.aj)
+                self.previa.mostrar(midia.compor(self.fonte.quadro(self.i, self.aj), self.aj))
+            elif self.bin is not None:
+                n = v.contar_quadros(self.bin)
+                self.i = (self.i + 1) % n if n > 0 else 0
+                self.previa.mostrar(v.decodificar(self.bin, self.i) if n > 0 else None)
+        except Exception as e:
+            self.fonte = self.bin = None
+            self.previa.mostrar(None)
+            self._falhou(f"Não consegui mostrar este arquivo: {e}")
+
+    # ---------------------------------------------------------------- ventilador
+    def _consultar(self):
+        if not self.ocupado and not self.rede.activeThreadCount():
+            self._rodar(lambda _: v.estado(), self._novo_estado, erro=self._sem_ventilador)
+
+    def _novo_estado(self, est):
+        antes = self.lista.currentItem().data(Qt.UserRole) if self.lista.selectedItems() else None
+        self.est = est
+        self.lista.blockSignals(True)
+        self.lista.clear()
+        for i, nome in est["arquivos"]:
+            it = QListWidgetItem(("●  " if i == est["atual"] else "    ") + nome)
+            it.setData(Qt.UserRole, nome)
+            self.lista.addItem(it)
+            if nome == antes:
+                it.setSelected(True)
+                self.lista.setCurrentItem(it)
+        self.lista.blockSignals(False)
+        n = len(est["arquivos"])
+        self.conexao.setText("Conectado. " + ("Nenhum arquivo ainda." if not n else f"{n} arquivo{'s' * (n > 1)}."))
+        self.b_pausa.setText("Pausar" if est["tocando"] else "Continuar")
+        self._atualizar_controles()
+
+    def _sem_ventilador(self, msg):
+        self.est = None
+        self.lista.clear()
+        self.conexao.setText(msg)
+        self._atualizar_controles()
+
+    def _selecionado(self):
+        itens = self.lista.selectedItems()
+        return itens[0].data(Qt.UserRole) if itens else None
+
+    def _mandar(self, codigo):
+        self._rodar(lambda _: v.comando(codigo), self._novo_estado)
+
+    def _pausar(self):
+        self._mandar(v.PAUSAR if self.est and self.est["tocando"] else v.TOCAR)
+
+    def _tocar(self):
+        nome = self._selecionado()
+        if nome and not self.ocupado:
+            self._rodar(lambda _: v.tocar(nome), self._novo_estado)
+
+    def _apagar(self):
+        nome = self._selecionado()
+        if not nome or QMessageBox.question(
+                self, "Apagar", f"Apagar {nome} do cartão do ventilador? Não dá para desfazer.") != QMessageBox.Yes:
+            return
+        self._ocupar(True)
+        self.b_cancelar.hide()
+
+        def pronto(est):
+            self._ocupar(False)
+            self._novo_estado(est)
+            self._dizer(f"{nome} apagado.")
+        self._rodar(lambda _: v.apagar(nome), pronto)
+
+    def _corrigir(self):
+        d = Correcao(self, self.cfg)
+        if d.exec():
+            self.cfg = {"girar": d.girar.value(), "espelhar": d.espelhar.isChecked()}
+            with open(CONFIG, "w", encoding="utf-8") as f:
+                json.dump(self.cfg, f, indent=1)
+
+    def _progresso(self, n, total, etapa):
+        self.barra.setRange(0, total)
+        self.barra.setValue(n)
+        self._dizer(f"{etapa}… {100 * n // total}%", "#8b93a3")
+
+    def _gerar(self):
+        """Função que roda fora da janela e devolve os bytes do .bin (None se cancelar)."""
+        if self.bin is not None:
+            dados = self.bin
+            return lambda prog: dados
+        fonte, aj, cfg = self.fonte, midia.Ajustes(**vars(self.aj)), dict(self.cfg)
+
+        def gerar(prog):
+            # girar a imagem no sentido horário = ler a origem no sentido contrário
+            conv = v.Conversor(midia.LADO, -cfg["girar"], cfg["espelhar"])
+            return midia.converter(fonte, aj, conv, lambda a, b: prog(a, b, "Convertendo"), self.cancelado.is_set)
+        return gerar
+
+    def _salvar(self):
+        nome, _ = QFileDialog.getSaveFileName(self, "Salvar", v.nome_seguro(self.e_nome.text()), "Ventilador (*.bin)")
+        if not nome:
+            return
+        gerar = self._gerar()
+        self._ocupar(True)
+
+        def salvar(prog):
+            dados = gerar(prog)
+            if dados is not None:
+                with open(nome, "wb") as f:
+                    f.write(dados)
+            return dados is not None
+
+        def pronto(ok):
+            self._ocupar(False)
+            self._dizer(f"Salvo em {nome}" if ok else "Cancelado.")
+        self._rodar(salvar, pronto, self.outras, progresso=self._progresso)
+
+    def _cartao(self):
+        nome = v.nome_seguro(self.e_nome.text())
+        self.e_nome.setText(nome[:-4])
+        achados = cartao.cartoes()
+        if not achados:
+            QMessageBox.information(self, "Cartão SD", "Não encontrei cartão neste computador.\n\n"
+                                    "Desligue o ventilador, tire o cartão, coloque no leitor e tente de novo.")
+            return
+        textos = [f"{r}  {rot or 'sem nome'}  ({livre / 1e9:.1f} GB livres)" for r, rot, livre in achados]
+        texto, ok = QInputDialog.getItem(self, "Cartão SD", "Gravar em qual unidade?", textos, 0, False)
+        if not ok:
+            return
+        raiz = achados[textos.index(texto)][0]
+        try:
+            raiz = cartao.pasta(raiz)
+            igual = cartao.existente(raiz, nome)
+        except OSError:
+            self._dizer("O cartão foi retirado.", "#ff9a8a")
+            return
+        if igual and QMessageBox.question(
+                self, "Substituir", f"Já existe {igual} no cartão. Substituir?") != QMessageBox.Yes:
+            return
+        gerar = self._gerar()
+        self._ocupar(True)
+
+        def gravar(prog):
+            dados = gerar(prog)
+            return dados is not None and cartao.gravar(
+                dados, raiz, igual or nome, lambda a, b: prog(a, b, "Gravando no cartão"), self.cancelado.is_set)
+
+        def pronto(ok):
+            self._ocupar(False)
+            self._dizer(f"{nome} gravado em {raiz}\nEjete o cartão no Windows antes de tirar." if ok else "Cancelado.")
+        self._rodar(gravar, pronto, self.outras, progresso=self._progresso)
+
+    def _enviar(self):
+        nome = v.nome_seguro(self.e_nome.text())
+        self.e_nome.setText(nome[:-4])
+        trocar = self.est is not None and v.indice_de(self.est, nome) is not None
+        if trocar and QMessageBox.question(
+                self, "Substituir", f"Já existe {nome} no ventilador. Substituir?") != QMessageBox.Yes:
+            return
+        gerar = self._gerar()
+        self._ocupar(True)
+
+        def enviar(prog):
+            dados = gerar(prog)
+            if dados is None:
+                raise v.ErroVentilador("Cancelado.")
+            if v.indice_de(v.estado(), nome) is not None:
+                if not trocar:
+                    raise v.ErroVentilador(f"Já existe {nome} no ventilador. Clique em enviar de novo para substituir.")
+                v.apagar(nome)
+            try:
+                v.enviar(dados, nome, progresso=lambda a, b: prog(a, b, "Enviando"), cancelar=self.cancelado.is_set,
+                         encerrando=lambda a, b: prog(a, b, "Encerrando o envio interrompido"))
+            except v.ErroVentilador:
+                # um envio interrompido pode deixar um pedaço de arquivo no cartão
+                try:
+                    time.sleep(2)
+                    v.apagar(nome)
+                except v.ErroVentilador:
+                    pass
+                raise
+            time.sleep(1.5)
+            if v.indice_de(v.estado(), nome) is None:
+                raise v.ErroVentilador(f"O envio terminou, mas {nome} não apareceu na lista do ventilador.")
+            return v.tocar(nome)
+
+        def pronto(est):
+            self._ocupar(False)
+            self._novo_estado(est)
+            self._dizer(f"{nome} enviado e na tela do ventilador.")
+
+        def erro(msg):
+            self._falhou(msg)
+            self._consultar()
+        self._rodar(enviar, pronto, erro=erro, progresso=self._progresso)
+
+    def closeEvent(self, e):
+        self.cancelado.set()
+        self.vigia.stop()
+        self.relogio.stop()
+        self.hide()                      # um envio interrompido precisa ser completado (ver ventilador.PENDENTE)
+        self.rede.waitForDone(180000)
+        self.outras.waitForDone(5000)
+        e.accept()
+
+
+def _converter(entrada, saida):
+    """Ventilador3D.exe --converter entrada saida.bin: converte sem abrir a janela, com os ajustes padrão."""
+    fonte, a = midia.abrir(entrada), midia.Ajustes()
+    if fonte.tipo == "modelo":
+        a.em_pe = fonte.em_pe
+    elif fonte.tipo == "video":
+        a.segundos = min(fonte.duracao, 15)
+    with open(saida, "wb") as f:
+        f.write(midia.converter(fonte, a, v.Conversor(midia.LADO)))
+
+
+def main():
+    if len(sys.argv) == 4 and sys.argv[1] == "--converter":
+        try:
+            return _converter(*sys.argv[2:])
+        except Exception:
+            _registrar()
+            sys.exit(1)
+    app = QApplication(sys.argv)
+    app.setStyle("Fusion")
+    app.setWindowIcon(QIcon(os.path.join(os.path.dirname(os.path.abspath(__file__)), "icone.ico")))
+    app.setStyleSheet(ESTILO)
+    j = Janela()
+    j.show()
+    if len(sys.argv) > 1 and os.path.exists(sys.argv[1]):
+        j.abrir(sys.argv[1])
+    sys.exit(app.exec())
+
+
+if __name__ == "__main__":
+    main()
