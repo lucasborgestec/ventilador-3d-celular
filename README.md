@@ -36,6 +36,7 @@ Aceita imagens, GIF, vídeo (até 30 segundos) e modelos 3D (STL, 3MF, OBJ e GLB
 - Cada 5 segundos de animação ocupam 11,6 MB e levam uns 20 segundos para enviar.
 - Vídeos com mais de 30 segundos são divididos em partes (`VIDEO_1`, `VIDEO_2`), porque arquivos longos travam o ventilador. As partes tocam em sequência com **Passar todos**, junto com tudo o que estiver no cartão.
 - O nome do arquivo no ventilador tem no máximo 8 letras: com nome comprido ele trava. O programa já corta sozinho.
+- Não deixe o ventilador sem nenhum arquivo: vazio, ele recusa envios até ser desligado da tomada e ligado de novo. Envie os vídeos novos antes de apagar os antigos.
 - Enviar pelo programa não apaga os outros arquivos do cartão.
 - Cancelar demora um pouco: o programa precisa completar o arquivo, senão o ventilador trava e recusa envios.
 - Se o WiFi cair ou o programa fechar no meio de um envio, o próximo envio destrava o ventilador sozinho (leva uns 20 segundos a mais, ou perto de 1 minuto se faltava um vídeo grande).

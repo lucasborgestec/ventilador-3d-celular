@@ -141,6 +141,12 @@ v.publicar([("P_1.bin", b"a"), ("P_2.bin", b"b")], ["P_1.bin"])
 assert ordem == ["P_1.bin", "P_2.bin", ("40", 2), ("36", None)] and sorted(no) == ["OUTRO.bin", "P_1.bin", "P_2.bin"], ordem
 try: v.publicar([("Q_1.bin", b"a"), ("Q_2.bin", b"ruim")]); raise SystemExit("devia falhar")
 except v.ErroVentilador: assert sorted(no) == ["OUTRO.bin", "P_1.bin", "P_2.bin"]
+assert v.esvazia({"arquivos": [(1, "A.bin")]}, ["a.BIN"]) and not v.esvazia({"arquivos": []}, ["A.bin"])
+assert not v.esvazia({"arquivos": [(1, "A.bin"), (2, "B.bin")]}, ["A.bin"])
+tudo, no[:] = list(no), ["P_1.bin"]                                                    # o único não é trocado
+try: v.publicar([("P_1.bin", b"a")], ["P_1.bin"]); raise SystemExit("devia recusar")
+except v.ErroVentilador as erro: assert "outro nome" in str(erro) and no == ["P_1.bin"]
+no[:] = tudo
 ordem.clear(); v.publicar([("S.bin", b"a")]); assert ordem == ["S.bin", ("40", 4), ("37", None)], ordem
 for n, g in guardados.items(): setattr(v, n, g)
 

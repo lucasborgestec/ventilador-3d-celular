@@ -153,6 +153,12 @@ def apagar(nome, host=HOST):
     return e
 
 
+def esvazia(est, nomes):
+    """True se apagar esses nomes deixar o ventilador sem arquivo: vazio, ele recusa envios até ser religado."""
+    sair = {n.lower() for n in nomes}
+    return bool(est["arquivos"]) and all(n.lower() in sair for _, n in est["arquivos"])
+
+
 # ---------------------------------------------------------------- envio
 
 BLOCO = 1440
@@ -339,6 +345,10 @@ def enviar(dados, nome, host=HOST, progresso=None, cancelar=None, encerrando=Non
             pass
 
 
+UNICO = ("Não há outro arquivo no ventilador, e sem nenhum ele recusa envios até ser religado da tomada. "
+         "Envie com outro nome e depois apague o antigo.")
+
+
 def publicar(partes, trocar=(), host=HOST, progresso=None, cancelar=None):
     """Envia [(nome, dados)], confere a lista e mostra a primeira. Várias partes tocam em sequência.
 
@@ -352,6 +362,8 @@ def publicar(partes, trocar=(), host=HOST, progresso=None, cancelar=None):
     for n in velhos:
         if n.lower() not in pode:
             raise ErroVentilador(f"Já existe {n} no ventilador. Clique em enviar de novo para substituir.")
+    if esvazia(est, velhos):
+        raise ErroVentilador(UNICO)
     for n in velhos:
         apagar(n, host)
     feitos = []

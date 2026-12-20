@@ -579,8 +579,13 @@ class Janela(QMainWindow):
 
     def _apagar(self):
         nome = self._selecionado()
-        if not nome or QMessageBox.question(
-                self, "Apagar", f"Apagar {nome} do cartão do ventilador? Não dá para desfazer.") != QMessageBox.Yes:
+        if not nome:
+            return
+        ultimo = self.est is not None and v.esvazia(self.est, [nome])
+        aviso = ("\n\nEste é o último arquivo. Com o cartão vazio, o ventilador recusa envios até ser desligado da "
+                 "tomada e ligado de novo. Para evitar isso, envie o próximo vídeo antes de apagar este.") if ultimo else ""
+        if QMessageBox.question(self, "Apagar", f"Apagar {nome} do cartão do ventilador? Não dá para desfazer.{aviso}",
+                                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
             return
         self._ocupar(True)
         self.b_cancelar.hide()
@@ -588,7 +593,8 @@ class Janela(QMainWindow):
         def pronto(est):
             self._ocupar(False)
             self._novo_estado(est)
-            self._dizer(f"{nome} apagado.")
+            self._dizer(f"{nome} apagado." + ("" if est["arquivos"] else " O ventilador ficou vazio: religue da tomada "
+                                              "antes de enviar outro vídeo."))
         self._rodar(lambda _: v.apagar(nome), pronto)
 
     def _corrigir(self):
