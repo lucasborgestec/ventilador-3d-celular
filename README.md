@@ -19,7 +19,7 @@ Aceita imagens, GIF, vídeo (até 60 segundos) e modelos 3D (STL, 3MF, OBJ, GLB,
 
 **Fundo:** quando a imagem não cobre o círculo, escolha em **Fundo** um disco de vinil girando (galáctico ou clássico) ou uma imagem, GIF ou vídeo seu. Ele também aparece nas partes transparentes e onde **Tirar o fundo liso** apagou. O giro é acertado sozinho para a animação recomeçar sem pulo. Só no programa do computador, por enquanto.
 
-**Repetir:** o ventilador não guarda repetição por arquivo. Com **Passar todos**, cada um toca uma vez e dá lugar ao próximo. Para um vídeo curto, GIF ou modelo 3D ficar mais tempo na tela, aumente **Repetir** antes de enviar: as voltas vão gravadas no arquivo, até 60 segundos no total. Para mudar depois, envie de novo. Também só no programa do computador, por enquanto.
+**Repetir:** o ventilador não guarda repetição por arquivo. Com **Passar todos**, cada um toca uma vez e dá lugar ao próximo. Para um vídeo curto, GIF ou modelo 3D ficar mais tempo na tela, aumente **Repetir** antes de enviar: as voltas vão gravadas no arquivo, até 60 segundos no total. Para mudar depois, é preciso enviar de novo. Também só no programa do computador, por enquanto.
 
 ## No celular
 
@@ -39,6 +39,7 @@ Aceita imagens, GIF, vídeo (até 30 segundos) e modelos 3D (STL, 3MF, OBJ e GLB
 - Vídeos com mais de 30 segundos são divididos em partes (`VIDEO_1`, `VIDEO_2`), porque arquivos longos travam o ventilador. As partes tocam em sequência com **Passar todos**, junto com tudo o que estiver no cartão.
 - O nome do arquivo no ventilador tem no máximo 8 letras: com nome comprido ele trava. O programa já corta sozinho.
 - Não deixe o ventilador sem nenhum arquivo: vazio, ele recusa envios até ser desligado da tomada e ligado de novo. Envie os vídeos novos antes de apagar os antigos.
+- Tela apagada, mas o programa diz que está tocando: vimos isso duas vezes, sempre depois de apagar ou substituir arquivos no ventilador (a causa ainda não está provada). Resolveu formatar o cartão, religar da tomada e enviar tudo de novo. Formatar apaga tudo, então guarde os originais. Na dúvida, prefira só acrescentar vídeos.
 - Enviar pelo programa não apaga os outros arquivos do cartão.
 - Cancelar demora um pouco: o programa precisa completar o arquivo, senão o ventilador trava e recusa envios.
 - Se o WiFi cair ou o programa fechar no meio de um envio, o próximo envio destrava o ventilador sozinho (leva uns 20 segundos a mais, ou perto de 1 minuto se faltava um vídeo grande).

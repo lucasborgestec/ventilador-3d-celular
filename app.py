@@ -166,6 +166,11 @@ class Correcao(QDialog):
         f.addRow(b)
 
 
+# Visto duas vezes em um T40, sempre depois de apagar ou trocar arquivos. A causa não está provada.
+RISCO = ("\n\nAtenção: depois de apagar ou substituir arquivos, o ventilador às vezes fica com a tela apagada, mesmo "
+         "dizendo que está tocando. Se acontecer, formate o cartão, religue o ventilador da tomada e envie tudo de novo.")
+
+
 class Janela(QMainWindow):
     def __init__(self, consultar=True):
         super().__init__()
@@ -593,7 +598,7 @@ class Janela(QMainWindow):
         ultimo = self.est is not None and v.esvazia(self.est, [nome])
         aviso = ("\n\nEste é o último arquivo. Com o cartão vazio, o ventilador recusa envios até ser desligado da "
                  "tomada e ligado de novo. Para evitar isso, envie o próximo vídeo antes de apagar este.") if ultimo else ""
-        if QMessageBox.question(self, "Apagar", f"Apagar {nome} do cartão do ventilador? Não dá para desfazer.{aviso}",
+        if QMessageBox.question(self, "Apagar", f"Apagar {nome} do cartão do ventilador? Não dá para desfazer.{aviso}{RISCO}",
                                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
             return
         self._ocupar(True)
@@ -707,7 +712,8 @@ class Janela(QMainWindow):
         nomes = v.nomes_partes(nome, self._partes())
         ha = [n for n in nomes if self.est is not None and v.indice_de(self.est, n) is not None]
         if ha and QMessageBox.question(
-                self, "Substituir", f"Já existe {' e '.join(ha)} no ventilador. Substituir?") != QMessageBox.Yes:
+                self, "Substituir", f"Já existe {' e '.join(ha)} no ventilador. Substituir?{RISCO}",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
             return
         gerar = self._gerar()
         self._ocupar(True)
