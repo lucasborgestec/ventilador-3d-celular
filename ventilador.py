@@ -304,6 +304,8 @@ def enviar(dados, nome, host=HOST, progresso=None, cancelar=None, encerrando=Non
     Cancelar completa o arquivo com zeros antes de devolver o erro; quem chama apaga esse arquivo.
     encerrando(feitos, total) acompanha esse complemento e o destravamento de um envio anterior.
     """
+    if len(dados) > MAX_BYTES:
+        raise ErroVentilador(GRANDE)
     nb = nome.encode("ascii")
     p = {"nome": nome, "blocos": -(-len(dados) // BLOCO), "mandados": 0}
     velho = None
@@ -337,6 +339,50 @@ def enviar(dados, nome, host=HOST, progresso=None, cancelar=None, encerrando=Non
             pass
 
 
+def publicar(partes, trocar=(), host=HOST, progresso=None, cancelar=None):
+    """Envia [(nome, dados)], confere a lista e mostra a primeira. Várias partes tocam em sequência.
+
+    trocar: nomes que podem ser substituídos. progresso(feitos, total, etapa).
+    """
+    avisar = progresso or (lambda *_: None)
+    if any(len(d) > MAX_BYTES for _, d in partes):
+        raise ErroVentilador(GRANDE)
+    pode, est = {n.lower() for n in trocar}, estado(host)
+    velhos = [n for n, _ in partes if indice_de(est, n) is not None]
+    for n in velhos:
+        if n.lower() not in pode:
+            raise ErroVentilador(f"Já existe {n} no ventilador. Clique em enviar de novo para substituir.")
+    for n in velhos:
+        apagar(n, host)
+    feitos = []
+    try:
+        for k, (nome, dados) in enumerate(partes, 1):
+            etapa = "Enviando" if len(partes) == 1 else f"Enviando parte {k} de {len(partes)}"
+            if k > 1:
+                time.sleep(PAUSA)
+            feitos.append(nome)
+            enviar(dados, nome, host, lambda a, b: avisar(a, b, etapa), cancelar,
+                   lambda a, b: avisar(a, b, "Encerrando o envio interrompido"))
+    except ErroVentilador:
+        # não deixa no cartão um vídeo pela metade
+        try:
+            time.sleep(2)
+            for n in reversed(feitos):
+                apagar(n, host)
+        except ErroVentilador:
+            pass
+        raise
+    time.sleep(1.5)
+    est = estado(host)
+    for nome, _ in partes:
+        if indice_de(est, nome) is None:
+            raise ErroVentilador(f"O envio terminou, mas {nome} não apareceu na lista do ventilador.")
+    if len(partes) == 1:
+        return tocar(partes[0][0], host=host)
+    tocar(partes[0][0], repetir=False, host=host)
+    return comando(REPETIR_TODOS, host=host)
+
+
 # ---------------------------------------------------------------- formato .bin
 #
 #   cabeçalho (579 bytes) | quadro 0 | quadro 1 | ... | 100000 zeros
@@ -353,6 +399,12 @@ LEDS, ANGULOS, PLANOS, AUDIO, CAUDA = 112, 450, 6, 1600, 100000
 IMAGEM = ANGULOS * PLANOS * 42
 BYTES_QUADRO = IMAGEM + AUDIO
 FPS = 20
+
+# Um arquivo de 49 s (112,8 MB) travou a imagem perto dos 45 s em dois cartões, e um deles se corrompeu. Com 30 s
+# (69 MB) nunca houve problema. O limite exato não foi medido.
+MAX_QUADROS = 30 * FPS
+MAX_BYTES = 579 + MAX_QUADROS * BYTES_QUADRO + CAUDA
+GRANDE = "Este arquivo tem mais de 30 segundos, e arquivos assim travam o ventilador."
 
 
 def _cabecalho(tamanho=579):
@@ -379,6 +431,27 @@ def contar_quadros(dados):
         return 0
     n, resto = divmod(len(dados) - len(CABECALHO) - CAUDA, BYTES_QUADRO)
     return n if n > 0 and resto == 0 else 0
+
+
+def partes_de(quadros):
+    """Em quantos arquivos uma animação com tantos quadros precisa ser dividida."""
+    return max(1, -(-quadros // MAX_QUADROS))
+
+
+def dividir(dados):
+    """Divide um .bin longo em arquivos de tamanho parecido que o ventilador aguenta."""
+    n = contar_quadros(dados)
+    k = partes_de(n)
+    if k == 1:
+        return [dados]
+    q = [dados[i:i + BYTES_QUADRO] for i in range(len(CABECALHO), len(CABECALHO) + n * BYTES_QUADRO, BYTES_QUADRO)]
+    return [Conversor.arquivo(q[n * i // k:n * (i + 1) // k]) for i in range(k)]
+
+
+def nomes_partes(nome, k):
+    """VIDEO.bin -> VIDEO_1.bin, VIDEO_2.bin... O ventilador toca em ordem alfabética."""
+    base = nome[:-4][:NOME_MAX - 2].rstrip("_")
+    return [nome] if k == 1 else [f"{base}_{i}.bin" for i in range(1, k + 1)]
 
 
 class Conversor:

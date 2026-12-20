@@ -386,7 +386,9 @@ class Janela(QMainWindow):
             seg = (midia.total(self.fonte, self.aj) / v.FPS) if tipo != "imagem" else self.aj.segundos
             mb = (v.CAUDA + seg * v.FPS * v.BYTES_QUADRO) / 1e6
             self.resumo.setText(f"{seg:.1f} s de animação, {mb:.1f} MB,".replace(".", ",")
-                                + f" envio de uns {max(3, mb * 1.6):.0f} s.")
+                                + f" envio de uns {max(3, mb * 1.6):.0f} s."
+                                + (f" Vai em {self._partes()} partes, porque o ventilador trava com mais de 30 s."
+                                   if self._partes() > 1 else ""))
         elif self.bin is None:
             self.resumo.setText("")
 
@@ -614,9 +616,22 @@ class Janela(QMainWindow):
             return midia.converter(fonte, aj, conv, lambda a, b: prog(a, b, "Convertendo"), self.cancelado.is_set)
         return gerar
 
+    def _partes(self):
+        """Em quantos arquivos este envio vai: o ventilador trava com arquivos longos."""
+        if self.bin is not None:
+            return v.partes_de(v.contar_quadros(self.bin))
+        n = midia.total(self.fonte, self.aj)
+        return v.partes_de(round(self.aj.segundos * v.FPS) if n == 1 and self.fonte.tipo == "imagem" else n)
+
     def _salvar(self):
         nome, _ = QFileDialog.getSaveFileName(self, "Salvar", v.nome_seguro(self.e_nome.text()), "Ventilador (*.bin)")
         if not nome:
+            return
+        base, k = os.path.splitext(nome)[0], self._partes()
+        nomes = [nome] if k == 1 else [f"{base}_{i}.bin" for i in range(1, k + 1)]
+        ha = [os.path.basename(n) for n in nomes if k > 1 and os.path.exists(n)]
+        if ha and QMessageBox.question(self, "Substituir", f"Já existe {' e '.join(ha)} nessa pasta. Substituir?"
+                                       ) != QMessageBox.Yes:
             return
         gerar = self._gerar()
         self._ocupar(True)
@@ -624,13 +639,14 @@ class Janela(QMainWindow):
         def salvar(prog):
             dados = gerar(prog)
             if dados is not None:
-                with open(nome, "wb") as f:
-                    f.write(dados)
+                for n, d in zip(nomes, v.dividir(dados), strict=True):
+                    with open(n, "wb") as f:
+                        f.write(d)
             return dados is not None
 
         def pronto(ok):
             self._ocupar(False)
-            self._dizer(f"Salvo em {nome}" if ok else "Cancelado.")
+            self._dizer("Salvo em " + "\ne ".join(nomes) if ok else "Cancelado.")
         self._rodar(salvar, pronto, self.outras, progresso=self._progresso)
 
     def _cartao(self):
@@ -646,34 +662,37 @@ class Janela(QMainWindow):
         if not ok:
             return
         raiz = achados[textos.index(texto)][0]
+        nomes = v.nomes_partes(nome, self._partes())
         try:
             raiz = cartao.pasta(raiz)
-            igual = cartao.existente(raiz, nome)
+            iguais = [cartao.existente(raiz, n) for n in nomes]
         except OSError:
             self._dizer("O cartão foi retirado.", "#ff9a8a")
             return
-        if igual and QMessageBox.question(
-                self, "Substituir", f"Já existe {igual} no cartão. Substituir?") != QMessageBox.Yes:
+        ha = " e ".join(n for n in iguais if n)
+        if ha and QMessageBox.question(self, "Substituir", f"Já existe {ha} no cartão. Substituir?") != QMessageBox.Yes:
             return
         gerar = self._gerar()
         self._ocupar(True)
 
         def gravar(prog):
             dados = gerar(prog)
-            return dados is not None and cartao.gravar(
-                dados, raiz, igual or nome, lambda a, b: prog(a, b, "Gravando no cartão"), self.cancelado.is_set)
+            return dados is not None and all(
+                cartao.gravar(d, raiz, igual or n, lambda a, b: prog(a, b, "Gravando no cartão"), self.cancelado.is_set)
+                for n, igual, d in zip(nomes, iguais, v.dividir(dados), strict=True))
 
         def pronto(ok):
             self._ocupar(False)
-            self._dizer(f"{nome} gravado em {raiz}\nEjete o cartão no Windows antes de tirar." if ok else "Cancelado.")
+            self._dizer(f"{' e '.join(nomes)} em {raiz}\nEjete o cartão no Windows antes de tirar." if ok else "Cancelado.")
         self._rodar(gravar, pronto, self.outras, progresso=self._progresso)
 
     def _enviar(self):
         nome = v.nome_seguro(self.e_nome.text())
         self.e_nome.setText(nome[:-4])
-        trocar = self.est is not None and v.indice_de(self.est, nome) is not None
-        if trocar and QMessageBox.question(
-                self, "Substituir", f"Já existe {nome} no ventilador. Substituir?") != QMessageBox.Yes:
+        nomes = v.nomes_partes(nome, self._partes())
+        ha = [n for n in nomes if self.est is not None and v.indice_de(self.est, n) is not None]
+        if ha and QMessageBox.question(
+                self, "Substituir", f"Já existe {' e '.join(ha)} no ventilador. Substituir?") != QMessageBox.Yes:
             return
         gerar = self._gerar()
         self._ocupar(True)
@@ -682,30 +701,17 @@ class Janela(QMainWindow):
             dados = gerar(prog)
             if dados is None:
                 raise v.ErroVentilador("Cancelado.")
-            if v.indice_de(v.estado(), nome) is not None:
-                if not trocar:
-                    raise v.ErroVentilador(f"Já existe {nome} no ventilador. Clique em enviar de novo para substituir.")
-                v.apagar(nome)
-            try:
-                v.enviar(dados, nome, progresso=lambda a, b: prog(a, b, "Enviando"), cancelar=self.cancelado.is_set,
-                         encerrando=lambda a, b: prog(a, b, "Encerrando o envio interrompido"))
-            except v.ErroVentilador:
-                # um envio interrompido pode deixar um pedaço de arquivo no cartão
-                try:
-                    time.sleep(2)
-                    v.apagar(nome)
-                except v.ErroVentilador:
-                    pass
-                raise
-            time.sleep(1.5)
-            if v.indice_de(v.estado(), nome) is None:
-                raise v.ErroVentilador(f"O envio terminou, mas {nome} não apareceu na lista do ventilador.")
-            return v.tocar(nome)
+            return v.publicar(list(zip(nomes, v.dividir(dados), strict=True)), ha, progresso=prog,
+                              cancelar=self.cancelado.is_set)
 
         def pronto(est):
             self._ocupar(False)
             self._novo_estado(est)
-            self._dizer(f"{nome} enviado e na tela do ventilador.")
+            if len(nomes) == 1:
+                self._dizer(f"{nome} enviado e na tela do ventilador.")
+            else:
+                self._dizer(f"Enviado em {len(nomes)} partes: {' e '.join(nomes)}. O ventilador está passando todos os "
+                            "arquivos, um depois do outro.")
 
         def erro(msg):
             self._falhou(msg)

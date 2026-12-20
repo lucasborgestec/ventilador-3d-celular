@@ -113,6 +113,37 @@ for chegou in (40, 41, 59, 60):                                                 
     f.falta, f.feitos = blocos - chegou, chegou; v._anotar_pendente({"nome": "A.bin", "blocos": blocos, "mandados": 60})
     v.enviar(dados, "D.bin", host="127.0.0.1"); assert f.nomes[-1] == b"D.bin" and f.falta == 0, chegou
 
+# --- vídeos longos vão em partes, e o ventilador nunca recebe um arquivo que o trava
+assert [v.partes_de(n) for n in (0, 1, 600, 601, 981, 1200, 1201)] == [1, 1, 1, 2, 2, 2, 3]
+v.MAX_QUADROS = 3; quadros = [c.quadro(np.full((L, L, 3), 30 * k, np.uint8)) for k in range(8)]
+ps = v.dividir(c.arquivo(quadros)); assert [v.contar_quadros(x) for x in ps] == [2, 3, 3]
+assert b"".join(x[579:-100000] for x in ps) == b"".join(quadros) and ps[1] == c.arquivo(quadros[2:5])
+assert v.dividir(b"outro formato") == [b"outro formato"] and v.dividir(dados) == [dados]
+v.MAX_QUADROS = 600
+assert v.nomes_partes("video_20.bin", 2) == ["video_1.bin", "video_2.bin"] and v.nomes_partes("A.bin", 1) == ["A.bin"]
+assert v.nomes_partes("ABCDEFGH.bin", 2) == ["ABCDEF_1.bin", "ABCDEF_2.bin"]
+antes = list(f.nomes)
+try: v.enviar(bytes(v.MAX_BYTES + 1), "G.bin", host="127.0.0.1"); raise SystemExit("devia recusar")
+except v.ErroVentilador as erro: assert "30 segundos" in str(erro) and f.nomes == antes
+# publicar: troca só o autorizado, desfaz tudo se uma parte falhar, e toca em sequência
+guardados = {n: getattr(v, n) for n in ("enviar", "estado", "apagar", "comando", "time")}
+class Relogio: sleep = staticmethod(lambda s: None)
+no, ordem = ["P_1.bin", "OUTRO.bin"], []
+def finge(dados, nome, *a):
+    ordem.append(nome); no.append(nome)
+    if dados == b"ruim": raise v.ErroVentilador("caiu")
+v.time, v.enviar, v.apagar = Relogio, finge, lambda n, h=None: no.remove(n)
+v.estado = lambda h=None: {"arquivos": list(enumerate(sorted(no), 1)), "atual": 1, "tocando": True}
+v.comando = lambda cod, i=None, host=None: (ordem.append((cod, i)), {"atual": i, "arquivos": []})[1]
+try: v.publicar([("P_1.bin", b"a"), ("P_2.bin", b"b")]); raise SystemExit("devia recusar")
+except v.ErroVentilador as erro: assert "Já existe P_1" in str(erro) and no == ["P_1.bin", "OUTRO.bin"]
+v.publicar([("P_1.bin", b"a"), ("P_2.bin", b"b")], ["P_1.bin"])
+assert ordem == ["P_1.bin", "P_2.bin", ("40", 2), ("36", None)] and sorted(no) == ["OUTRO.bin", "P_1.bin", "P_2.bin"], ordem
+try: v.publicar([("Q_1.bin", b"a"), ("Q_2.bin", b"ruim")]); raise SystemExit("devia falhar")
+except v.ErroVentilador: assert sorted(no) == ["OUTRO.bin", "P_1.bin", "P_2.bin"]
+ordem.clear(); v.publicar([("S.bin", b"a")]); assert ordem == ["S.bin", ("40", 4), ("37", None)], ordem
+for n, g in guardados.items(): setattr(v, n, g)
+
 # --- cartão SD (numa pasta no lugar do cartão)
 import cartao
 assert isinstance(cartao.cartoes(), list)
