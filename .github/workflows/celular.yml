@@ -1,0 +1,49 @@
+name: Apps de celular
+on:
+  push:
+    paths: ["celular/**", ".github/workflows/celular.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: 8.11.1 }
+      - name: Compilar
+        working-directory: celular/android
+        env:
+          CHAVE_SENHA: ${{ secrets.CHAVE_SENHA }}
+          CHAVE: ${{ secrets.CHAVE }}
+          VERSAO: ${{ github.run_number }}
+        run: |
+          printf '%s' "$CHAVE" | base64 -d > chave.p12
+          gradle --no-daemon assembleRelease lintRelease
+          rm chave.p12
+          mv app/build/outputs/apk/release/app-release.apk Ventilador3D.apk
+      - uses: actions/upload-artifact@v4
+        with: { name: android, path: celular/android/Ventilador3D.apk, if-no-files-found: error }
+
+  iphone:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compilar sem assinatura
+        working-directory: celular/ios
+        run: |
+          brew install xcodegen
+          xcodegen generate
+          xcodebuild -project Ventilador3D.xcodeproj -scheme Ventilador3D -configuration Release -sdk iphoneos \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/Ventilador3D.app Payload/
+          zip -qry Ventilador3D.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with: { name: iphone, path: celular/ios/Ventilador3D.ipa, if-no-files-found: error }

@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob: data:; media-src blob:; connect-src 'self'">
+<title>Ventilador 3D</title>
+<link rel="stylesheet" href="estilo.css">
+</head>
+<body>
+<header>
+  <h1>Ventilador 3D</h1>
+  <button id="conexao" class="estado">Procurando…</button>
+</header>
+
+<main id="criar">
+  <div id="palco">
+    <canvas id="previa" width="448" height="448"></canvas>
+    <button id="vazio">Escolher imagem, GIF,<br>vídeo ou modelo 3D</button>
+  </div>
+  <p id="dica" class="fraco" hidden>Arraste para mover, use dois dedos para o zoom. Preto fica transparente.</p>
+  <button id="trocar" hidden>Escolher outro arquivo</button>
+  <input id="arquivo" type="file" hidden>
+
+  <section id="ajustes" hidden>
+    <label class="linha" data-para="imagem gif video">Encaixe
+      <select id="encaixe">
+        <option value="inteira">Imagem inteira</option>
+        <option value="preencher">Preencher o círculo</option>
+        <option value="circulo">Tudo dentro do círculo</option>
+      </select></label>
+    <label class="linha">Zoom <input id="zoom" type="range" min="10" max="500"></label>
+    <label class="linha">Girar <input id="girar" type="range" min="-180" max="180"></label>
+    <label class="linha">Brilho <input id="brilho" type="range" min="10" max="200"></label>
+    <label class="linha">Cores <input id="saturacao" type="range" min="0" max="250"></label>
+    <label class="linha" data-para="imagem gif video">Tirar o fundo liso <input id="tirarFundo" type="checkbox"></label>
+    <label class="linha" data-para="fundo">Tolerância <input id="tolerancia" type="range" min="2" max="150"></label>
+    <label class="linha" data-para="video">Começar em <span><input id="inicio" type="number" inputmode="decimal" min="0" step="0.5"> s</span></label>
+    <label class="linha" data-para="imagem video modelo">Duração <span><input id="segundos" type="number" inputmode="decimal" min="0.5" max="30" step="0.5"> s</span></label>
+    <label class="linha" data-para="modelo">Inclinação <input id="inclinacao" type="range" min="-90" max="90"></label>
+    <label class="linha" data-para="modelo">Lado de cima
+      <select id="emPe"><option value="z">Z (impressão 3D)</option><option value="y">Y (Blender, jogos)</option><option value="x">X</option></select></label>
+    <label class="linha" data-para="cor">Cor do modelo <input id="cor" type="color"></label>
+    <button id="zerar">Voltar ao padrão</button>
+    <label class="linha">Nome <input id="nome" type="text" maxlength="16" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
+    <p id="resumo" class="fraco"></p>
+  </section>
+</main>
+
+<main id="aparelho" hidden>
+  <p id="situacao" class="fraco"></p>
+  <ul id="lista"></ul>
+  <div class="fila">
+    <button data-cod="ANTERIOR" aria-label="Anterior">◀</button>
+    <button id="pausa">Pausar</button>
+    <button data-cod="PROXIMO" aria-label="Próximo">▶</button>
+  </div>
+  <div class="fila">
+    <button data-cod="UM">Repetir este</button>
+    <button data-cod="TODOS">Passar todos</button>
+  </div>
+  <section>
+    <h2>Correção do ventilador</h2>
+    <p class="fraco">Use se tudo aparece torto ou espelhado no ventilador, mesmo certo na prévia. Vale para os próximos envios.</p>
+    <label class="linha">Girar tudo <span><input id="cgirar" type="number" inputmode="text" min="-180" max="180" step="1"> °</span></label>
+    <label class="linha">Espelhar <input id="cespelhar" type="checkbox"></label>
+  </section>
+</main>
+
+<footer>
+  <div id="envio" hidden>
+    <p id="aviso"></p>
+    <progress id="barra" hidden></progress>
+    <button id="cancelar" hidden>Cancelar</button>
+    <button id="enviar" class="principal" hidden>Enviar para o ventilador</button>
+  </div>
+  <nav>
+    <button data-aba="criar" class="ativa">Criar</button>
+    <button data-aba="aparelho">No ventilador</button>
+  </nav>
+</footer>
+
+<dialog id="pergunta"><p></p><div class="fila"><button value="nao">Não</button><button value="sim" class="principal">Sim</button></div></dialog>
+
+<script src="ponte.js"></script>
+<script src="formato.js"></script>
+<script src="ventilador.js"></script>
+<script src="modelo.js"></script>
+<script src="midia.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

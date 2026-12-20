@@ -1,0 +1,40 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'br.ventilador3d'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'br.ventilador3d'
+        minSdk 26
+        targetSdk 34          // 35 obriga a página a ir por baixo das barras do sistema
+        versionCode((System.getenv('VERSAO') ?: '1') as Integer)
+        versionName "1.${System.getenv('VERSAO') ?: '0'}"
+    }
+    signingConfigs {
+        app {
+            storeFile file('../chave.p12')
+            storeType 'PKCS12'
+            storePassword System.getenv('CHAVE_SENHA')
+            keyAlias 'ventilador'
+            keyPassword System.getenv('CHAVE_SENHA')
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.app
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    sourceSets { main { assets.srcDirs = ["$buildDir/pagina"] } }
+}
+
+// a página é a mesma do iPhone: celular/www
+tasks.register('copiarPagina', Copy) {
+    from '../../www'
+    into "$buildDir/pagina/www"
+}
+preBuild.dependsOn copiarPagina
