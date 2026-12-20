@@ -128,3 +128,28 @@ assert cartao.pasta(sd) == os.path.join(sd, "video")
 f.surdo = True; assert "Desligue da tomada" in falha()                                 # travado sem anotação
 
 print(f"ok - quadro em {dt*1000:.0f} ms")
+
+# ---- fundo atrás da imagem
+import midia
+from PIL import Image
+larga = midia.ImagemParada(np.full((90, 160, 3), 200, np.uint8))
+a = midia.Ajustes(segundos=2)
+sem = midia.quadro(larga, 0, a)
+assert midia.total(larga, a) == 1 and not sem[:80].any()
+a.fundo = midia.abrir_vinil("galactico")
+n = midia.total(larga, a)
+com = [midia.quadro(larga, i, a) for i in (0, 1, n)]
+assert n == 40 and (com[0][150:300, 20:-20] == 200).all() and com[0][40:80, 224].any()       # vídeo na frente, vinil em volta
+assert (com[0] == com[2]).all() and (com[0] != com[1]).any()                                  # recomeça sem pulo
+a.fundo_rpm = 0
+assert midia.total(larga, a) == 1
+furo = Image.new("RGBA", (100, 100), (255, 0, 0, 255)); furo.paste((0, 0, 0, 0), (30, 30, 70, 70))
+furada = midia.ImagemParada(midia._sobre_preto(furo))
+assert furada.rgb.shape[2] == 4 and (midia.quadro(furada, 0, a)[200:240, 200:240] == midia.quadro(larga, 0, midia.Ajustes(fundo=a.fundo, fundo_rpm=0, zoom=0.001))[200:240, 200:240]).mean() > 0.99
+liso = midia.ImagemParada(np.pad(np.full((60, 60, 3), 200, np.uint8), ((20, 20), (20, 20), (0, 0))))
+a.tirar_fundo = True
+assert midia.quadro(liso, 0, a)[30:60, 224].any()                                             # fundo liso retirado mostra o vinil
+gif = midia.Sequencia("gif", [midia._guardar(np.full((50, 80, 3), k, np.uint8)) for k in (50, 250)])
+b = midia.Ajustes(fundo=a.fundo)
+assert midia.total(gif, b) == 100 and midia.total(gif, midia.Ajustes()) == 2
+print("ok - fundo")

@@ -178,7 +178,7 @@ class Janela(QMainWindow):
                 self.cfg.update(json.load(f))
         except (OSError, ValueError):
             pass
-        self.fonte = self.bin = None
+        self.fonte = self.bin = self.atras = self.proprio = None     # atras: opção escolhida em "Fundo"
         self.aj = midia.Ajustes()
         self.i = 0
         self.est = None
@@ -278,18 +278,29 @@ class Janela(QMainWindow):
         for texto, chave in (("Z (impressão 3D)", "z"), ("Y (Blender, jogos)", "y"), ("X", "x")):
             self.c_eixo.addItem(texto, chave)
         self.b_cor = QPushButton("Escolher…", clicked=self._cor)
+        self.c_atras = QComboBox(toolTip="Aparece onde a imagem não cobre o círculo ou é transparente")
+        for texto, chave in (("Nenhum", None), ("Vinil galáctico", "galactico"), ("Vinil clássico", "classico"),
+                             ("Escolher imagem ou vídeo…", "arquivo")):
+            self.c_atras.addItem(texto, chave)
+        self.s_giro = _deslizante(-60, 60, 33)
+        self.s_giro.setToolTip("No meio fica parado; para a esquerda, gira ao contrário")
+        self.s_brilho_atras = _deslizante(10, 200, 100)
         for rotulo, w in (("Encaixe", self.c_encaixe), ("Zoom", self.s_zoom), ("Girar", self.s_girar),
                           ("Brilho", self.s_brilho), ("Cores", self.s_sat), ("", self.k_fundo),
                           ("Tolerância", self.s_tol), ("Começar em", self.n_inicio), ("Duração", self.n_seg),
-                          ("Inclinação", self.s_incl), ("Lado de cima", self.c_eixo), ("Cor do modelo", self.b_cor)):
+                          ("Inclinação", self.s_incl), ("Lado de cima", self.c_eixo), ("Cor do modelo", self.b_cor),
+                          ("Fundo", self.c_atras), ("Giro do fundo", self.s_giro),
+                          ("Brilho do fundo", self.s_brilho_atras)):
             f.addRow(rotulo, w)
-        for s in (self.s_zoom, self.s_girar, self.s_brilho, self.s_sat, self.s_tol, self.s_incl):
+        for s in (self.s_zoom, self.s_girar, self.s_brilho, self.s_sat, self.s_tol, self.s_incl, self.s_giro,
+                  self.s_brilho_atras):
             s.valueChanged.connect(self._ler_ajustes)
         for s in (self.n_inicio, self.n_seg):
             s.valueChanged.connect(self._ler_ajustes)
         for s in (self.c_encaixe, self.c_eixo):
             s.currentIndexChanged.connect(self._ler_ajustes)
         self.k_fundo.toggled.connect(self._ler_ajustes)
+        self.c_atras.activated.connect(self._atras)
         c.addLayout(f)
         self.b_zerar = QPushButton("Voltar ao padrão", clicked=self._zerar)
         c.addWidget(self.b_zerar)
@@ -354,13 +365,15 @@ class Janela(QMainWindow):
         self.b_enviar.setEnabled(pronto)
         self.b_cartao.setEnabled(pronto)
         self.b_salvar.setEnabled(tem and not self.ocupado)
-        for w in (self.c_encaixe, self.s_zoom, self.s_girar, self.s_brilho, self.s_sat, self.k_fundo, self.b_zerar):
+        for w in (self.c_encaixe, self.s_zoom, self.s_girar, self.s_brilho, self.s_sat, self.k_fundo, self.b_zerar,
+                  self.c_atras):
             w.setEnabled(tem)
         for w, mostrar in ((self.s_tol, self.k_fundo.isChecked()), (self.n_inicio, tipo == "video"),
                            (self.n_seg, tipo != "gif"), (self.s_incl, tipo == "modelo"),
                            (self.c_eixo, tipo == "modelo"),
                            (self.b_cor, tipo == "modelo" and any(p[3] is None for p in self.fonte.partes)),
-                           (self.c_encaixe, tipo != "modelo"), (self.k_fundo, tipo != "modelo")):
+                           (self.c_encaixe, tipo != "modelo"), (self.k_fundo, tipo != "modelo"),
+                           (self.s_giro, self.aj.fundo), (self.s_brilho_atras, self.aj.fundo)):
             self.form.setRowVisible(w, bool(mostrar))
         self.n_seg.setEnabled(tem)
         ligado, sel = self.est is not None, bool(self.lista.selectedItems())
@@ -370,7 +383,7 @@ class Janela(QMainWindow):
         for b in (self.b_ant, self.b_prox, self.b_pausa, self.b_um, self.b_todos):
             b.setEnabled(livre and bool(self.est["arquivos"]))
         if tem:
-            seg = (self.fonte.total(self.aj) / v.FPS) if tipo != "imagem" else self.aj.segundos
+            seg = (midia.total(self.fonte, self.aj) / v.FPS) if tipo != "imagem" else self.aj.segundos
             mb = (v.CAUDA + seg * v.FPS * v.BYTES_QUADRO) / 1e6
             self.resumo.setText(f"{seg:.1f} s de animação, {mb:.1f} MB,".replace(".", ",")
                                 + f" envio de uns {max(3, mb * 1.6):.0f} s.")
@@ -438,6 +451,7 @@ class Janela(QMainWindow):
         a.tirar_fundo, a.tolerancia = self.k_fundo.isChecked() and not self._modelo(), self.s_tol.value()
         a.inicio, a.segundos = self.n_inicio.value(), self.n_seg.value()
         a.inclinacao, a.em_pe = self.s_incl.value(), self.c_eixo.currentData()
+        a.fundo_rpm, a.fundo_brilho = self.s_giro.value(), self.s_brilho_atras.value() / 100
         self._atualizar_controles()
 
     def _modelo(self):
@@ -459,11 +473,55 @@ class Janela(QMainWindow):
         if c.isValid():
             self.aj.cor = (c.red(), c.green(), c.blue())
 
+    # ---------------------------------------------------------------- fundo
+    def _atras(self, _):
+        chave = self.c_atras.currentData()
+        if chave == "arquivo":
+            tipos = " ".join("*" + x for x in midia.IMAGENS + midia.VIDEOS)
+            nome, _ = QFileDialog.getOpenFileName(self, "Escolher o fundo", "", f"Imagem, GIF ou vídeo ({tipos})")
+            if not nome:
+                self._mostrar_atras()
+                return
+            self._ocupar(True)
+            self.b_cancelar.hide()
+            self._dizer("Abrindo o fundo…", "#8b93a3")
+
+            def pronto(fonte):
+                self._ocupar(False)
+                self._dizer("")
+                k = self.c_atras.findData("proprio")
+                if k < 0:
+                    k = self.c_atras.count() - 1
+                    self.c_atras.insertItem(k, "", "proprio")
+                self.c_atras.setItemText(k, os.path.basename(nome))
+                self.proprio = fonte
+                self.s_giro.setValue(0)
+                self._usar_atras("proprio", fonte)
+
+            def erro(msg):
+                self._mostrar_atras()
+                self._falhou(msg)
+            self._rodar(lambda _: midia.abrir(nome), pronto, self.outras, erro)
+        elif chave == "proprio":
+            self._usar_atras(chave, self.proprio)
+        else:
+            if chave and not self.s_giro.value():
+                self.s_giro.setValue(33)
+            self._usar_atras(chave, midia.abrir_vinil(chave) if chave else None)
+
+    def _usar_atras(self, chave, fonte):
+        self.atras, self.aj.fundo = chave, fonte
+        self._mostrar_atras()
+        self._atualizar_controles()
+
+    def _mostrar_atras(self):
+        self.c_atras.setCurrentIndex(self.c_atras.findData(self.atras))
+
     def _passo(self):
         try:
             if self.fonte:
-                self.i = (self.i + 1) % self.fonte.total(self.aj)
-                self.previa.mostrar(midia.compor(self.fonte.quadro(self.i, self.aj), self.aj))
+                self.i = (self.i + 1) % midia.total(self.fonte, self.aj)
+                self.previa.mostrar(midia.quadro(self.fonte, self.i, self.aj))
             elif self.bin is not None:
                 n = v.contar_quadros(self.bin)
                 self.i = (self.i + 1) % n if n > 0 else 0
@@ -664,19 +722,21 @@ class Janela(QMainWindow):
         e.accept()
 
 
-def _converter(entrada, saida):
-    """Ventilador3D.exe --converter entrada saida.bin: converte sem abrir a janela, com os ajustes padrão."""
+def _converter(entrada, saida, fundo=None):
+    """Ventilador3D.exe --converter entrada saida.bin [galactico|classico]: converte sem abrir a janela."""
     fonte, a = midia.abrir(entrada), midia.Ajustes()
     if fonte.tipo == "modelo":
         a.em_pe = fonte.em_pe
     elif fonte.tipo == "video":
         a.segundos = min(fonte.duracao, 15)
+    if fundo:
+        a.fundo = midia.abrir_vinil(fundo)
     with open(saida, "wb") as f:
         f.write(midia.converter(fonte, a, v.Conversor(midia.LADO)))
 
 
 def main():
-    if len(sys.argv) == 4 and sys.argv[1] == "--converter":
+    if len(sys.argv) in (4, 5) and sys.argv[1] == "--converter":
         try:
             return _converter(*sys.argv[2:])
         except Exception:

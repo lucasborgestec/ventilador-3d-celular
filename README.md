@@ -17,6 +17,8 @@ Sem WiFi: desligue o ventilador, ponha o cartão microSD dele no computador e us
 
 Aceita imagens, GIF, vídeo (até 60 segundos) e modelos 3D (STL, 3MF, OBJ, GLB, GLTF e PLY). O 3D vira uma animação dando uma volta completa.
 
+**Fundo:** quando a imagem não cobre o círculo, escolha em **Fundo** um disco de vinil girando (galáctico ou clássico) ou uma imagem, GIF ou vídeo seu. Ele também aparece nas partes transparentes e onde **Tirar o fundo liso** apagou. O giro é acertado sozinho para a animação recomeçar sem pulo. Só no programa do computador, por enquanto.
+
 ## No celular
 
 1. No WiFi do celular, entre na rede do ventilador. Se o celular avisar que ela não tem internet, escolha continuar conectado.

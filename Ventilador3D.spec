@@ -3,7 +3,7 @@ from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 a = Analysis(
     ["app.py"],
-    datas=[("icone.ico", ".")] + collect_data_files("trimesh"),
+    datas=[("icone.ico", "."), ("fundos", "fundos")] + collect_data_files("trimesh"),
     hiddenimports=["glcontext"] + collect_submodules("trimesh.exchange"),
     excludes=["tkinter", "matplotlib", "pandas", "IPython", "pytest", "torch", "PySide6.QtWebEngineCore",
               "PySide6.QtWebEngineWidgets", "PySide6.QtQml", "PySide6.QtQuick", "PySide6.QtPdf", "PySide6.QtNetwork",

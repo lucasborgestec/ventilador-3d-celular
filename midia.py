@@ -34,12 +34,18 @@ class Ajustes:
     inclinacao: float = 15.0
     em_pe: str = "z"              # eixo do modelo que aponta para cima
     cor: tuple = (90, 200, 255)
+    # o que aparece atrás, onde a imagem não cobre o círculo
+    fundo: object = None          # uma fonte aberta por abrir() ou abrir_vinil()
+    fundo_rpm: float = 33.0       # voltas por minuto, no sentido horário
+    fundo_brilho: float = 1.0
 
 
 def _sobre_preto(im):
+    """RGB já misturado com preto; se houver transparência, ela vai junto em um quarto canal."""
     im = im.convert("RGBA")
     fundo = Image.new("RGBA", im.size, (0, 0, 0, 255))
-    return np.asarray(Image.alpha_composite(fundo, im).convert("RGB"))
+    rgb, alfa = np.asarray(Image.alpha_composite(fundo, im).convert("RGB")), np.asarray(im)[:, :, 3]
+    return rgb if alfa.min() == 255 else np.dstack([rgb, alfa])
 
 
 def _limitar(rgb, maximo):
@@ -51,11 +57,13 @@ def _limitar(rgb, maximo):
 
 
 def _guardar(rgb):
-    return cv2.imencode(".jpg", rgb[:, :, ::-1], [cv2.IMWRITE_JPEG_QUALITY, 95])[1]
+    alfa = cv2.imencode(".png", rgb[:, :, 3])[1] if rgb.shape[2] == 4 else None
+    return cv2.imencode(".jpg", rgb[:, :, 2::-1], [cv2.IMWRITE_JPEG_QUALITY, 95])[1], alfa
 
 
 def _abrir_guardado(buf):
-    return cv2.imdecode(buf, cv2.IMREAD_COLOR)[:, :, ::-1]
+    rgb = cv2.imdecode(buf[0], cv2.IMREAD_COLOR)[:, :, ::-1]
+    return rgb if buf[1] is None else np.dstack([rgb, cv2.imdecode(buf[1], cv2.IMREAD_GRAYSCALE)])
 
 
 class ImagemParada:
@@ -303,14 +311,14 @@ class _Desenho:
             self.prog["rot"].write(rot.T.astype("f4").tobytes())
             self.msaa.use()
             c.enable(self.gl.DEPTH_TEST)
-            c.clear(0, 0, 0, 1)
+            c.clear(0, 0, 0, 0)
             for vao, _, textura, _, _ in self.partes:
                 self.prog["com_tex"].value = textura is not None
                 if textura is not None:
                     textura.use(0)
                 vao.render()
             c.copy_framebuffer(self.saida, self.msaa)
-            rgb = np.frombuffer(self.saida.read(components=3, alignment=1), np.uint8).reshape(LADO, LADO, 3)
+            rgb = np.frombuffer(self.saida.read(components=4, alignment=1), np.uint8).reshape(LADO, LADO, 4)
         return rgb[::-1].copy()
 
 
@@ -330,25 +338,36 @@ def abrir(caminho):
     raise ValueError(f"Não conheço arquivos {ext or 'sem extensão'}.")
 
 
+def abrir_vinil(nome):
+    """Discos prontos para usar de fundo: galactico ou classico (ver desenhar_fundos.py)."""
+    return _abrir_imagem(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fundos", f"vinil_{nome}.jpg"))
+
+
 # ---------------------------------------------------------------- composição
 
 def _sem_fundo(rgb, tolerancia):
     """Pinta de preto (= transparente no ventilador) a cor das bordas, só onde encosta na borda."""
-    bordas = np.concatenate([rgb[0], rgb[-1], rgb[:, 0], rgb[:, -1]])
+    cores = rgb[:, :, :3]
+    bordas = np.concatenate([cores[0], cores[-1], cores[:, 0], cores[:, -1]])
     cor = np.median(bordas, axis=0)
-    parecido = (np.abs(rgb.astype(np.int16) - cor).max(2) <= tolerancia).astype(np.uint8)
+    parecido = (np.abs(cores.astype(np.int16) - cor).max(2) <= tolerancia).astype(np.uint8)
     _, rot = cv2.connectedComponents(parecido, connectivity=4)
     tocam = np.unique(np.concatenate([rot[0], rot[-1], rot[:, 0], rot[:, -1]]))
     fundo = np.isin(rot, tocam[tocam > 0]).astype(np.uint8)
     fundo = cv2.dilate(fundo, np.ones((3, 3), np.uint8))
-    saida = rgb.copy()
+    saida = rgb.copy() if rgb.shape[2] == 4 else np.dstack([rgb, np.full(rgb.shape[:2], 255, np.uint8)])
     saida[fundo > 0] = 0
     return saida
 
 
-def compor(rgb, a):
+def compor(rgb, a, atras=None):
+    """Encaixa a imagem no círculo. atras é o quadro que aparece onde ela não cobre ou é transparente."""
     if a.tirar_fundo:
         rgb = _sem_fundo(_limitar(rgb, 1024), a.tolerancia)
+    if atras is None:
+        rgb = rgb[:, :, :3]
+    elif rgb.shape[2] == 3:
+        rgb = np.dstack([rgb, np.full(rgb.shape[:2], 255, np.uint8)])
     h, w = rgb.shape[:2]
     esc = {"preencher": LADO / min(h, w), "inteira": LADO / max(h, w), "circulo": LADO / math.hypot(h, w)}[a.encaixe]
     esc *= a.zoom
@@ -359,14 +378,42 @@ def compor(rgb, a):
     m = cv2.getRotationMatrix2D(((w - 1) / 2, (h - 1) / 2), -a.girar, esc)
     m[0, 2] += (LADO - w) / 2 + a.dx * LADO
     m[1, 2] += (LADO - h) / 2 + a.dy * LADO
-    img = cv2.warpAffine(np.ascontiguousarray(rgb), m, (LADO, LADO), flags=cv2.INTER_LINEAR, borderValue=(0, 0, 0))
+    img = cv2.warpAffine(np.ascontiguousarray(rgb), m, (LADO, LADO), flags=cv2.INTER_LINEAR, borderValue=(0, 0, 0, 0))
+    img, alfa = img[:, :, :3], img[:, :, 3:]
     if a.brilho != 1 or a.saturacao != 1:
         f = img.astype(np.float32)
         if a.saturacao != 1:
             cinza = f @ np.array([0.299, 0.587, 0.114], np.float32)
             f = cinza[:, :, None] + (f - cinza[:, :, None]) * a.saturacao
         img = np.clip(f * a.brilho, 0, 255).astype(np.uint8)
+    if atras is not None:
+        resto = atras * (1 - alfa.astype(np.float32) / 255)
+        img = np.clip(img + resto + 0.5, 0, 255).astype(np.uint8)
     return img
+
+
+def total(fonte, a):
+    """Quadros da animação pronta. Um fundo que se mexe faz até uma imagem parada virar animação."""
+    n, parado = fonte.total(a), a.fundo is None or (a.fundo.tipo == "imagem" and not a.fundo_rpm)
+    if parado:
+        return n
+    if fonte.tipo == "imagem":
+        return max(1, round(a.segundos * FPS))
+    if fonte.tipo == "gif":       # GIF curto se repete até dar tempo de o fundo girar
+        return n * max(1, math.ceil(5 * FPS / n))
+    return n
+
+
+def quadro(fonte, i, a):
+    """Quadro i da animação pronta, com o fundo."""
+    frente = fonte.quadro(i % fonte.total(a), a)
+    if a.fundo is None:
+        return compor(frente, a)
+    n = total(fonte, a)
+    # voltas inteiras, para a animação recomeçar sem pulo
+    voltas = round(a.fundo_rpm * n / FPS / 60) or (a.fundo_rpm > 0) - (a.fundo_rpm < 0)
+    af = Ajustes(encaixe="preencher", brilho=a.fundo_brilho, girar=360 * voltas * i / n, segundos=MAX_SEGUNDOS)
+    return compor(frente, a, compor(a.fundo.quadro(i % a.fundo.total(af), af), af))
 
 
 def converter(fonte, a, conversor, progresso=None, cancelar=None):
@@ -374,15 +421,15 @@ def converter(fonte, a, conversor, progresso=None, cancelar=None):
     copia = fonte.copia_para_conversao() if hasattr(fonte, "copia_para_conversao") else None
     f = copia or fonte
     try:
-        total = f.total(a)
+        n = total(f, a)
         partes = []
-        for i in range(total):
+        for i in range(n):
             if cancelar and cancelar():
                 return None
-            partes.append(conversor.quadro(cv2.GaussianBlur(compor(f.quadro(i, a), a), (3, 3), 0.6)))
+            partes.append(conversor.quadro(cv2.GaussianBlur(quadro(f, i, a), (3, 3), 0.6)))
             if progresso:
-                progresso(i + 1, total)
-        if total == 1:  # imagem parada: repete o quadro para dar a duração pedida
+                progresso(i + 1, n)
+        if n == 1:  # imagem parada: repete o quadro para dar a duração pedida
             partes += [partes[0]] * (max(1, round(a.segundos * FPS)) - 1)
         return conversor.arquivo(partes)
     finally:
