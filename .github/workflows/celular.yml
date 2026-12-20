@@ -1,6 +1,7 @@
 name: Apps de celular
 on:
   push:
+    branches: [main]
     paths: ["celular/**", ".github/workflows/celular.yml"]
   workflow_dispatch:
 permissions:

@@ -47,7 +47,7 @@ Preparar: `python -m venv .venv` e `.venv\Scripts\pip install -r requirements.tx
 
 Testes sem o ventilador: `.venv\Scripts\python testes.py`
 
-Gerar o `.exe` de novo: `.venv\Scripts\pyinstaller --noconfirm Ventilador3D.spec`
+Gerar o `.exe` de novo: `.venv\Scripts\python -m PyInstaller --noconfirm Ventilador3D.spec`
 
 App do celular: a pasta `celular/www` é o app inteiro, igual no Android e no iPhone. `celular/android` e `celular/ios` são cascas pequenas que só abrem essa página e fazem a conexão com o ventilador. `python celular/testar.py` abre o mesmo app no navegador do computador (http://localhost:8765). Os instaladores são compilados por `.github/workflows/celular.yml`.
 

@@ -1,6 +1,7 @@
 name: Teste em celulares simulados
 on:
   push:
+    branches: [main]
     paths: ["celular/**", ".github/workflows/teste.yml"]
   workflow_dispatch:
 permissions:
