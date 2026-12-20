@@ -1,0 +1,69 @@
+name: Teste em celulares simulados
+on:
+  push:
+    paths: ["celular/**", ".github/workflows/teste.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+
+# O ventilador de mentira atende em 192.168.4.1, o endereço do verdadeiro.
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: 8.11.1 }
+      - run: |
+          cat celular/teste/teste.js >> celular/www/app.js
+          gradle --no-daemon -p celular/android assembleDebug
+          sudo ip addr add 192.168.4.1/32 dev lo
+          mkdir saida
+          nohup python3 celular/teste/ventilador_falso.py saida > saida/falso.log 2>&1 &
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: bash celular/teste/android.sh
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: teste-android, path: saida }
+
+  iphone:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          cat celular/teste/teste.js >> celular/www/app.js
+          # o simulador usa a rede do Mac, que não é WiFi
+          sed -i '' '/requiredInterfaceType/d' celular/ios/App/App.swift
+          sudo ifconfig lo0 alias 192.168.4.1
+          mkdir saida
+          nohup python3 celular/teste/ventilador_falso.py saida > saida/falso.log 2>&1 &
+          brew install xcodegen
+          cd celular/ios
+          xcodegen generate
+          xcodebuild -quiet -project Ventilador3D.xcodeproj -scheme Ventilador3D -configuration Debug -sdk iphonesimulator \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
+      - run: |
+          set -x
+          ID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; print([d['udid'] for v in json.load(sys.stdin)['devices'].values() for d in v if d['name'].startswith('iPhone')][0])")
+          xcrun simctl bootstatus "$ID" -b
+          xcrun simctl install "$ID" celular/ios/build/Build/Products/Debug-iphonesimulator/Ventilador3D.app
+          xcrun simctl launch "$ID" br.ventilador3d.app
+          . celular/teste/esperar.sh
+          xcrun simctl io "$ID" screenshot saida/tela.png
+          cp ~/Library/Logs/DiagnosticReports/Ventilador3D* saida/ 2>/dev/null || true
+          test -f saida/recebido.bin
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: teste-iphone, path: saida }
